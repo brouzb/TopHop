@@ -1,0 +1,5 @@
+bin/
+obj/
+Output_Setup/
+*.user
+*.suo
