@@ -1,5 +1,5 @@
 #define MyAppName "TopHop"
-#define MyAppVersion "2.1.0"
+#define MyAppVersion "1.0.0"
 #define MyAppPublisher "Behrouz Rouzbehani"
 #define MyAppExeName "TopHop.exe"
 
@@ -44,7 +44,7 @@ Source: "..\target\release\TopHop.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\app.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\app.ico"; AppUserModelID: "Brouzb.TopHop"; Comment: "Switch pinned windows, float on top, and center open windows"
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\app.ico"; AppUserModelID: "Brouzb.TopHop"; Comment: "Switch pinned windows, float on top, timed keep-awake, and center open windows"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\app.ico"; Tasks: desktopicon
 
 [Registry]
