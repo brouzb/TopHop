@@ -3,8 +3,8 @@ use std::fs;
 use std::path::PathBuf;
 
 fn main() {
-    let ico_path = PathBuf::from("../WindowSwitcher/app.ico");
-    println!("cargo:rerun-if-changed=../WindowSwitcher/app.ico");
+    let ico_path = PathBuf::from("assets/app.ico");
+    println!("cargo:rerun-if-changed=assets/app.ico");
 
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
         return;

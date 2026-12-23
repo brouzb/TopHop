@@ -2,8 +2,6 @@
 #define MyAppVersion "2.1.0"
 #define MyAppPublisher "Behrouz Rouzbehani"
 #define MyAppExeName "TopHop.exe"
-#define MyLegacyDir "D:\vs-code\VideoProjects\WindowSwitcher\WindowSwitcher"
-#define MyRustExe "D:\vs-code\VideoProjects\WindowSwitcher\WindowSwitcherRust\target\release\TopHop.exe"
 
 [Setup]
 AppId={{7E4A2D19-5B8C-4F31-9A2E-6C1D8B4E90F2}
@@ -14,9 +12,9 @@ AppPublisher={#MyAppPublisher}
 DefaultDirName={autopf}\{#MyAppName}
 UsePreviousAppDir=no
 DisableProgramGroupPage=yes
-OutputDir={#MyLegacyDir}\Output_Setup
+OutputDir=..\Output_Setup
 OutputBaseFilename=TopHop_Setup
-SetupIconFile={#MyLegacyDir}\app.ico
+SetupIconFile=..\assets\app.ico
 UninstallDisplayIcon={app}\app.ico
 Compression=lzma2/max
 SolidCompression=yes
@@ -42,8 +40,8 @@ Type: filesandordirs; Name: "{autoprograms}\Window Switcher"
 Type: filesandordirs; Name: "{userappdata}\TopHop"
 
 [Files]
-Source: "{#MyRustExe}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#MyLegacyDir}\app.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\target\release\TopHop.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\assets\app.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\app.ico"; AppUserModelID: "Brouzb.TopHop"; Comment: "Switch pinned windows, float on top, and center open windows"
