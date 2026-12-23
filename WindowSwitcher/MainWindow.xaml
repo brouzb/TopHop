@@ -2,8 +2,9 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Window Switcher"
-        Width="350" Height="450"
-        MinWidth="310" MinHeight="380"
+        Width="384" Height="595"
+        MinWidth="356" MinHeight="510"
+        FontFamily="Segoe UI Variable Text, Segoe UI"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -12,18 +13,78 @@
         ResizeMode="CanResizeWithGrip"
         MouseLeftButtonDown="Window_MouseLeftButtonDown">
 
-    <Border CornerRadius="18"
-            Background="#F21C1C1E"
-            BorderBrush="#33FFFFFF"
+    <Window.Resources>
+        <!-- Material 3 Pill Switch -->
+        <Style x:Key="M3SwitchStyle" TargetType="CheckBox">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border x:Name="Track"
+                                    Width="40" Height="22"
+                                    CornerRadius="11"
+                                    Background="#2A2E35"
+                                    BorderBrush="#525A66"
+                                    BorderThickness="1.5">
+                                <Ellipse x:Name="Thumb"
+                                         Width="14" Height="14"
+                                         Fill="#9AA2AC"
+                                         HorizontalAlignment="Left"
+                                         VerticalAlignment="Center"
+                                         Margin="2.5,0,0,0"/>
+                            </Border>
+                            <ContentPresenter Margin="10,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Track" Property="Background" Value="#76D6C8"/>
+                                <Setter TargetName="Track" Property="BorderBrush" Value="#76D6C8"/>
+                                <Setter TargetName="Thumb" Property="Fill" Value="#0E2522"/>
+                                <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
+                                <Setter TargetName="Thumb" Property="Margin" Value="0,0,2.5,0"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Track" Property="Opacity" Value="0.92"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Keycap Chip -->
+        <Style x:Key="KeycapStyle" TargetType="Border">
+            <Setter Property="Background" Value="#2A2F36"/>
+            <Setter Property="BorderBrush" Value="#3D444E"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="7,2"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+
+        <Style x:Key="KeycapTextStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#E6E9ED"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+    </Window.Resources>
+
+    <!-- Surface Container -->
+    <Border CornerRadius="22"
+            Background="#FA14171A"
+            BorderBrush="#2E343B"
             BorderThickness="1"
             Margin="12"
-            Padding="18">
+            Padding="18,16,18,16">
         <Border.Effect>
-            <DropShadowEffect BlurRadius="22" ShadowDepth="5" Opacity="0.55" Color="Black"/>
+            <DropShadowEffect BlurRadius="24" ShadowDepth="6" Opacity="0.45" Color="Black"/>
         </Border.Effect>
 
         <Grid>
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
@@ -31,38 +92,45 @@
             </Grid.RowDefinitions>
 
             <!-- Header -->
-            <Grid Grid.Row="0" Margin="0,0,0,16">
+            <Grid Grid.Row="0" Margin="0,0,0,14">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <Border Grid.Column="0" Width="40" Height="40" CornerRadius="10"
-                        Background="#2C2C2E" BorderBrush="#3A3A3C" BorderThickness="1" Margin="0,0,12,0">
-                    <Canvas Width="24" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <Rectangle Width="12" Height="12" RadiusX="3" RadiusY="3" Fill="#636366" Canvas.Left="2" Canvas.Top="2"/>
-                        <Rectangle Width="13" Height="13" RadiusX="3" RadiusY="3" Fill="#0A84FF" Stroke="#99FFFFFF" StrokeThickness="1" Canvas.Left="9" Canvas.Top="9"/>
+                <!-- App Emblem (Neutral Tonal Teal) -->
+                <Border Grid.Column="0" Width="40" Height="40" CornerRadius="12"
+                        Background="#1B3A36" BorderBrush="#2D5A54" BorderThickness="1" Margin="0,0,12,0">
+                    <Canvas Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Rectangle Width="12" Height="11" RadiusX="3" RadiusY="3" Fill="#4A7E78" Canvas.Left="1" Canvas.Top="2"/>
+                        <Rectangle Width="13" Height="12" RadiusX="3" RadiusY="3" Fill="#76D6C8" Canvas.Left="8" Canvas.Top="8"/>
                     </Canvas>
                 </Border>
 
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock Text="Window Switcher" Foreground="White" FontSize="16" FontWeight="Bold"/>
-                    <TextBlock Text="Quick Desktop Multitasking" Foreground="#8E8E93" FontSize="11.5" Margin="0,2,0,0"/>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="Window Switcher" Foreground="#E6E9ED" FontSize="15.5" FontWeight="SemiBold"/>
+                        <Border Background="#23282E" CornerRadius="8" Padding="6,1.5" Margin="8,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="v1.2" Foreground="#9AA2AC" FontSize="10" FontWeight="SemiBold"/>
+                        </Border>
+                    </StackPanel>
+                    <TextBlock Text="Switch pinned apps &amp; float any window on top"
+                               Foreground="#8F98A3" FontSize="11.5" Margin="0,2,0,0"/>
                 </StackPanel>
 
                 <Button Grid.Column="2" Click="MinimizeButton_Click"
-                        Width="28" Height="28" VerticalAlignment="Top"
-                        Cursor="Hand" ToolTip="Hide to System Tray">
+                        Width="30" Height="30" VerticalAlignment="Top"
+                        Cursor="Hand" ToolTip="Hide to taskbar tray">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
-                            <Border x:Name="btnBg" Background="#25FFFFFF" CornerRadius="7">
-                                <TextBlock Text="—" Foreground="#EBEBF5" FontSize="12" FontWeight="Bold"
+                            <Border x:Name="btnBg" Background="#23282E" CornerRadius="15">
+                                <TextBlock Text="—" Foreground="#C8CFD8" FontSize="11.5" FontWeight="Bold"
                                            HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-2,0,0"/>
                             </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="btnBg" Property="Background" Value="#45FFFFFF"/>
+                                    <Setter TargetName="btnBg" Property="Background" Value="#313842"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -70,137 +138,361 @@
                 </Button>
             </Grid>
 
-            <!-- Shortcuts Card -->
-            <Border Grid.Row="1" Background="#252529" CornerRadius="12" Padding="14,12" Margin="0,0,0,14"
-                    BorderBrush="#1FFFFFFF" BorderThickness="1">
-                <StackPanel>
-                    <TextBlock Text="SHORTCUTS" Foreground="#8E8E93" FontSize="10.5" FontWeight="Bold" Margin="0,0,0,8"/>
+            <!-- Live Always-on-Top Banner (auto-shown when any window is pinned on top) -->
+            <Border x:Name="TopMostStatusBar"
+                    Grid.Row="1"
+                    Visibility="Collapsed"
+                    Background="#17312E"
+                    BorderBrush="#2C5752"
+                    BorderThickness="1"
+                    CornerRadius="14"
+                    Padding="12,8"
+                    Margin="0,0,0,12">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Ellipse Grid.Column="0" Width="8" Height="8" Fill="#76D6C8" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                    <TextBlock x:Name="TopMostCountText"
+                               Grid.Column="1"
+                               Text="1 window floating on top"
+                               Foreground="#B8F2E8"
+                               FontSize="12"
+                               FontWeight="Medium"
+                               VerticalAlignment="Center"/>
+                    <Button Grid.Column="2"
+                            Click="UnpinAllTopMost_Click"
+                            Cursor="Hand"
+                            ToolTip="Restore all always-on-top windows">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="unpinBg" Background="#254C47" CornerRadius="10" Padding="10,4">
+                                    <TextBlock Text="Unpin all" Foreground="#E6FAF7" FontSize="11" FontWeight="SemiBold"/>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="unpinBg" Property="Background" Value="#31635D"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
+                </Grid>
+            </Border>
 
-                    <Grid Margin="0,3">
-                        <TextBlock Text="Ctrl + Win" Foreground="White" FontWeight="SemiBold" FontSize="12.5"/>
-                        <TextBlock Text="Toggle Window" Foreground="#98989D" FontSize="12" HorizontalAlignment="Right"/>
+            <!-- Shortcuts & Quick Guide Card -->
+            <Border Grid.Row="2"
+                    Background="#1C2025"
+                    BorderBrush="#282E35"
+                    BorderThickness="1"
+                    CornerRadius="16"
+                    Padding="14,12"
+                    Margin="0,0,0,14">
+                <StackPanel>
+                    <TextBlock Text="QUICK SHORTCUTS" Foreground="#8F98A3" FontSize="10" FontWeight="SemiBold" Margin="0,0,0,10"/>
+
+                    <!-- Row 1: Ctrl + Win -->
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="106"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Style="{StaticResource KeycapStyle}"><TextBlock Text="Ctrl" Style="{StaticResource KeycapTextStyle}"/></Border>
+                            <TextBlock Text="+" Foreground="#6F7782" FontSize="11" Margin="4,0" VerticalAlignment="Center"/>
+                            <Border Style="{StaticResource KeycapStyle}"><TextBlock Text="Win" Style="{StaticResource KeycapTextStyle}"/></Border>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="Pin or unpin window" Foreground="#E6E9ED" FontSize="12" FontWeight="Medium"/>
+                            <TextBlock Text="Add active app to your quick list" Foreground="#838C97" FontSize="10.5"/>
+                        </StackPanel>
                     </Grid>
-                    <Grid Margin="0,3">
-                        <TextBlock Text="Alt + Win" Foreground="White" FontWeight="SemiBold" FontSize="12.5"/>
-                        <TextBlock Text="Cycle Next Window" Foreground="#98989D" FontSize="12" HorizontalAlignment="Right"/>
+
+                    <!-- Row 2: Alt + Win -->
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="106"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Style="{StaticResource KeycapStyle}"><TextBlock Text="Alt" Style="{StaticResource KeycapTextStyle}"/></Border>
+                            <TextBlock Text="+" Foreground="#6F7782" FontSize="11" Margin="4,0" VerticalAlignment="Center"/>
+                            <Border Style="{StaticResource KeycapStyle}"><TextBlock Text="Win" Style="{StaticResource KeycapTextStyle}"/></Border>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="Switch next" Foreground="#E6E9ED" FontSize="12" FontWeight="Medium"/>
+                            <TextBlock Text="Cycle pinned apps without resizing" Foreground="#838C97" FontSize="10.5"/>
+                        </StackPanel>
                     </Grid>
-                    <Grid Margin="0,3">
-                        <TextBlock Text="Shift + Win" Foreground="White" FontWeight="SemiBold" FontSize="12.5"/>
-                        <TextBlock Text="Reset All" Foreground="#98989D" FontSize="12" HorizontalAlignment="Right"/>
+
+                    <!-- Row 3: Win + ~ -->
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="106"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Style="{StaticResource KeycapStyle}" Background="#1B3A36" BorderBrush="#2D5A54">
+                                <TextBlock Text="Win" Style="{StaticResource KeycapTextStyle}" Foreground="#B8F2E8"/>
+                            </Border>
+                            <TextBlock Text="+" Foreground="#6F7782" FontSize="11" Margin="4,0" VerticalAlignment="Center"/>
+                            <Border Style="{StaticResource KeycapStyle}" Background="#1B3A36" BorderBrush="#2D5A54">
+                                <TextBlock Text="~" Style="{StaticResource KeycapTextStyle}" Foreground="#B8F2E8"/>
+                            </Border>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="Always on top" Foreground="#76D6C8" FontSize="12" FontWeight="SemiBold"/>
+                            <TextBlock Text="Float only the active window above others" Foreground="#838C97" FontSize="10.5"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Row 4: Shift + Win -->
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="106"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Style="{StaticResource KeycapStyle}"><TextBlock Text="Shift" Style="{StaticResource KeycapTextStyle}"/></Border>
+                            <TextBlock Text="+" Foreground="#6F7782" FontSize="11" Margin="4,0" VerticalAlignment="Center"/>
+                            <Border Style="{StaticResource KeycapStyle}"><TextBlock Text="Win" Style="{StaticResource KeycapTextStyle}"/></Border>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="Reset list" Foreground="#E6E9ED" FontSize="12" FontWeight="Medium"/>
+                            <TextBlock Text="Clear all pinned windows at once" Foreground="#838C97" FontSize="10.5"/>
+                        </StackPanel>
                     </Grid>
                 </StackPanel>
             </Border>
 
-            <!-- Pinned Windows List -->
-            <Grid Grid.Row="2">
-                <ListBox x:Name="ItemsListBox"
-                         Background="Transparent"
-                         BorderThickness="0"
-                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                    <ListBox.ItemContainerStyle>
-                        <Style TargetType="ListBoxItem">
-                            <Setter Property="Padding" Value="0"/>
-                            <Setter Property="Margin" Value="0,0,0,6"/>
-                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                            <Setter Property="Template">
-                                <Setter.Value>
-                                    <ControlTemplate TargetType="ListBoxItem">
-                                        <ContentPresenter/>
-                                    </ControlTemplate>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </ListBox.ItemContainerStyle>
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <Border CornerRadius="9" Padding="12,9" BorderThickness="1" Cursor="Hand"
-                                    Tag="{Binding Hwnd}"
-                                    MouseLeftButtonDown="WindowItem_MouseLeftButtonDown"
-                                    ToolTip="Click to switch to this window">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Setter Property="Background" Value="#2C2C30"/>
-                                        <Setter Property="BorderBrush" Value="#22FFFFFF"/>
-                                        <Style.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter Property="Background" Value="#3A3A40"/>
-                                                <Setter Property="BorderBrush" Value="#44FFFFFF"/>
-                                            </Trigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0"
-                                               Text="{Binding Title}"
-                                               Foreground="White"
-                                               FontSize="12.5"
-                                               VerticalAlignment="Center"
-                                               TextTrimming="CharacterEllipsis"/>
-                                    <Button Grid.Column="1"
-                                            Tag="{Binding Hwnd}"
-                                            Click="DeleteWindow_Click"
-                                            Width="22" Height="22"
-                                            Margin="8,0,0,0"
-                                            Cursor="Hand"
-                                            ToolTip="Remove Window">
-                                        <Button.Template>
-                                            <ControlTemplate TargetType="Button">
-                                                <Border x:Name="delBg" Background="Transparent" CornerRadius="5">
-                                                    <TextBlock Text="✕" Foreground="#FF453A" FontSize="11" FontWeight="Bold"
-                                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                </Border>
-                                                <ControlTemplate.Triggers>
-                                                    <Trigger Property="IsMouseOver" Value="True">
-                                                        <Setter TargetName="delBg" Property="Background" Value="#33FF453A"/>
-                                                    </Trigger>
-                                                </ControlTemplate.Triggers>
-                                            </ControlTemplate>
-                                        </Button.Template>
-                                    </Button>
-                                </Grid>
-                            </Border>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
+            <!-- Pinned Windows Section -->
+            <Grid Grid.Row="3">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
 
-                <TextBlock x:Name="EmptyNotice"
-                           Text="No windows pinned yet.&#x0a;Press Ctrl+Win on any app."
-                           Foreground="#636366"
-                           FontSize="12.5"
-                           TextAlignment="Center"
-                           VerticalAlignment="Center"
-                           HorizontalAlignment="Center"
-                           IsHitTestVisible="False"/>
+                <Grid Grid.Row="0" Margin="2,0,2,8">
+                    <TextBlock Text="PINNED WINDOWS" Foreground="#8F98A3" FontSize="10" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    <Border Background="#23282E" CornerRadius="9" Padding="8,2" HorizontalAlignment="Right">
+                        <TextBlock x:Name="PinnedCountText" Text="0 / 5" Foreground="#C8CFD8" FontSize="10.5" FontWeight="SemiBold"/>
+                    </Border>
+                </Grid>
+
+                <Grid Grid.Row="1">
+                    <ListBox x:Name="ItemsListBox"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Padding" Value="0"/>
+                                <Setter Property="Margin" Value="0,0,0,6"/>
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <ContentPresenter/>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Border CornerRadius="12" Padding="12,9" BorderThickness="1" Cursor="Hand"
+                                        Tag="{Binding Hwnd}"
+                                        MouseLeftButtonDown="WindowItem_MouseLeftButtonDown"
+                                        ToolTip="Click to focus this window">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="#1E2329"/>
+                                            <Setter Property="BorderBrush" Value="#2A3038"/>
+                                            <Style.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter Property="Background" Value="#262C34"/>
+                                                    <Setter Property="BorderBrush" Value="#3D4652"/>
+                                                </Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0"
+                                                   Text="{Binding Title}"
+                                                   Foreground="#E6E9ED"
+                                                   FontSize="12.5"
+                                                   FontWeight="Medium"
+                                                   VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                        <Button Grid.Column="1"
+                                                Tag="{Binding Hwnd}"
+                                                Click="ToggleTopMostItem_Click"
+                                                Height="24"
+                                                Margin="8,0,0,0"
+                                                Cursor="Hand"
+                                                ToolTip="Toggle Always on Top (Win + ~)">
+                                            <Button.Template>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border CornerRadius="12" Padding="9,0" BorderThickness="1">
+                                                        <Border.Style>
+                                                            <Style TargetType="Border">
+                                                                <Setter Property="Background" Value="#262B32"/>
+                                                                <Setter Property="BorderBrush" Value="#373E47"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsTopMost}" Value="True">
+                                                                        <Setter Property="Background" Value="#1B3A36"/>
+                                                                        <Setter Property="BorderBrush" Value="#4E9C92"/>
+                                                                    </DataTrigger>
+                                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                                        <Setter Property="BorderBrush" Value="#76D6C8"/>
+                                                                    </Trigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
+                                                        <TextBlock Text="On Top" FontSize="10" FontWeight="SemiBold"
+                                                                   HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="#8F98A3"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsTopMost}" Value="True">
+                                                                            <Setter Property="Foreground" Value="#76D6C8"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </Border>
+                                                </ControlTemplate>
+                                            </Button.Template>
+                                        </Button>
+                                        <Button Grid.Column="2"
+                                                Tag="{Binding Hwnd}"
+                                                Click="DeleteWindow_Click"
+                                                Width="24" Height="24"
+                                                Margin="6,0,0,0"
+                                                Cursor="Hand"
+                                                ToolTip="Remove from list">
+                                            <Button.Template>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border x:Name="delBg" Background="Transparent" CornerRadius="12">
+                                                        <TextBlock x:Name="delTxt" Text="✕" Foreground="#8F98A3" FontSize="10.5" FontWeight="Bold"
+                                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="delBg" Property="Background" Value="#3F2426"/>
+                                                            <Setter TargetName="delTxt" Property="Foreground" Value="#F2B8B5"/>
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Button.Template>
+                                        </Button>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <!-- Helpful Empty State -->
+                    <Border x:Name="EmptyNotice"
+                            Background="#191D21"
+                            BorderBrush="#252B31"
+                            BorderThickness="1"
+                            CornerRadius="14"
+                            Padding="16"
+                            IsHitTestVisible="False">
+                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                            <TextBlock Text="No windows pinned yet"
+                                       Foreground="#C8CFD8"
+                                       FontSize="12.5"
+                                       FontWeight="SemiBold"
+                                       TextAlignment="Center"/>
+                            <TextBlock Text="Focus any app and press Ctrl + Win to pin it here,&#x0a;or press Win + ~ to keep it floating on top."
+                                       Foreground="#7D8691"
+                                       FontSize="11"
+                                       LineHeight="16"
+                                       Margin="0,5,0,0"
+                                       TextAlignment="Center"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
             </Grid>
 
-            <!-- Clear Button -->
-            <Button Grid.Row="3"
-                    Click="ClearAll_Click"
-                    Height="38"
+            <!-- Footer Bar: Start with Windows + Clear + Exit -->
+            <Border Grid.Row="4"
+                    BorderBrush="#252B31"
+                    BorderThickness="0,1,0,0"
                     Margin="0,12,0,0"
-                    Cursor="Hand">
-                <Button.Template>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="clearBorder" Background="#2C1C1E" CornerRadius="9" BorderBrush="#44FF453A" BorderThickness="1">
-                            <TextBlock Text="Clear All Windows"
-                                       Foreground="#FF453A"
-                                       FontWeight="SemiBold"
-                                       FontSize="12.5"
-                                       HorizontalAlignment="Center"
-                                       VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="clearBorder" Property="Background" Value="#3D2024"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Button.Template>
-            </Button>
+                    Padding="0,12,0,0">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <CheckBox x:Name="StartupToggle"
+                              Grid.Column="0"
+                              Style="{StaticResource M3SwitchStyle}"
+                              Click="StartupToggle_Click"
+                              ToolTip="Launch silently in system tray when Windows starts">
+                        <TextBlock Text="Start with Windows" Foreground="#C8CFD8" FontSize="11.5" FontWeight="Medium"/>
+                    </CheckBox>
+
+                    <Button x:Name="ClearAllButton"
+                            Grid.Column="1"
+                            Click="ClearAll_Click"
+                            Height="30"
+                            Margin="8,0,6,0"
+                            Cursor="Hand"
+                            ToolTip="Clear all pinned windows">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="clearBg" Background="#23282E" CornerRadius="15" Padding="12,0">
+                                    <TextBlock x:Name="clearTxt" Text="Clear" Foreground="#C8CFD8" FontSize="11.5" FontWeight="SemiBold"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="clearBg" Property="Background" Value="#2F363E"/>
+                                    </Trigger>
+                                    <Trigger Property="IsEnabled" Value="False">
+                                        <Setter TargetName="clearBg" Property="Opacity" Value="0.45"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
+
+                    <Button Grid.Column="2"
+                            Click="ExitButton_Click"
+                            Height="30"
+                            Cursor="Hand"
+                            ToolTip="Unpin all and close Window Switcher">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="exitBg" Background="#321F21" BorderBrush="#4E2E31" BorderThickness="1" CornerRadius="15" Padding="12,0">
+                                    <TextBlock Text="Exit" Foreground="#F2B8B5" FontSize="11.5" FontWeight="SemiBold"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="exitBg" Property="Background" Value="#46282B"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
+                </Grid>
+            </Border>
         </Grid>
     </Border>
 </Window>

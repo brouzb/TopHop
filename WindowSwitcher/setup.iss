@@ -1,46 +1,58 @@
-#define MyAppName "Window Switcher"
-#define MyAppVersion "1.1.0"
-#define MyAppPublisher "Window Switcher"
-#define MyAppExeName "WindowSwitcher.exe"
-#define MyProjectDir "D:\vs-code\VideoProjects\WindowSwitcher\WindowSwitcher"
+#define MyAppName "TopHop"
+#define MyAppVersion "2.1.0"
+#define MyAppPublisher "Behrouz Rouzbehani"
+#define MyAppExeName "TopHop.exe"
+#define MyLegacyDir "D:\vs-code\VideoProjects\WindowSwitcher\WindowSwitcher"
+#define MyRustExe "D:\vs-code\VideoProjects\WindowSwitcher\WindowSwitcherRust\target\release\TopHop.exe"
 
 [Setup]
-AppId={{94F6C174-883A-4E92-A62E-0C9A52A03D51}
-AppMutex=WindowSwitcher_SingleInstance_94F6C174
+AppId={{7E4A2D19-5B8C-4F31-9A2E-6C1D8B4E90F2}
+AppMutex=TopHop_SingleInstance_7E4A2D19
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={autopf}\{#MyAppName}
+UsePreviousAppDir=no
 DisableProgramGroupPage=yes
-OutputDir={#MyProjectDir}\Output_Setup
-OutputBaseFilename=WindowSwitcher_Setup
-SetupIconFile={#MyProjectDir}\app.ico
-UninstallDisplayIcon={app}\{#MyAppExeName}
+OutputDir={#MyLegacyDir}\Output_Setup
+OutputBaseFilename=TopHop_Setup
+SetupIconFile={#MyLegacyDir}\app.ico
+UninstallDisplayIcon={app}\app.ico
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-ArchitecturesInstallIn64BitMode=x64
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=force
+ChangesAssociations=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional shortcuts:"
-Name: "startup"; Description: "Run automatically when Windows starts"; GroupDescription: "Startup settings:"
+Name: "startup"; Description: "Run automatically in system tray when Windows starts"; GroupDescription: "Startup settings:"
+Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
 
 [InstallDelete]
-Type: files; Name: "{userstartup}\{#MyAppName}.lnk"
+Type: files; Name: "{userstartup}\Window Switcher.lnk"
+Type: files; Name: "{autoprograms}\Window Switcher.lnk"
+Type: filesandordirs; Name: "{autoprograms}\Window Switcher"
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{userappdata}\TopHop"
 
 [Files]
-Source: "D:\vs-code\VideoProjects\WindowSwitcher\WindowSwitcher\bin\Release\net8.0-windows\publish\win-x64\WindowSwitcher.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#MyRustExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#MyLegacyDir}\app.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\app.ico"; AppUserModelID: "Brouzb.TopHop"; Comment: "Switch pinned windows, float on top, and center open windows"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\app.ico"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"" --silent"; Flags: uninsdeletevalue; Tasks: startup
+Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{#MyAppExeName}"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName}"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{#MyAppExeName}"; ValueType: string; ValueName: "Path"; ValueData: "{app}"; Flags: uninsdeletekey
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--silent"; Description: "Start {#MyAppName} quietly in system tray"; Flags: nowait postinstall skipifsilent

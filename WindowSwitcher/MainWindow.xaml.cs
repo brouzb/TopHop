@@ -1,10 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.IO;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -14,6 +14,8 @@ using System.Windows.Interop;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using Drawing = System.Drawing;
+using Drawing2D = System.Drawing.Drawing2D;
 using Forms = System.Windows.Forms;
 
 namespace WindowSwitcher
@@ -21,6 +23,7 @@ namespace WindowSwitcher
     public class WindowEntry : INotifyPropertyChanged
     {
         private string _title = string.Empty;
+        private bool _isTopMost;
 
         public IntPtr Hwnd { get; set; }
 
@@ -37,6 +40,19 @@ namespace WindowSwitcher
             }
         }
 
+        public bool IsTopMost
+        {
+            get => _isTopMost;
+            set
+            {
+                if (_isTopMost != value)
+                {
+                    _isTopMost = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
         public event PropertyChangedEventHandler? PropertyChanged;
 
         private void OnPropertyChanged([CallerMemberName] string? name = null) =>
@@ -47,13 +63,17 @@ namespace WindowSwitcher
     {
         public ObservableCollection<WindowEntry> Windows { get; set; } = new();
 
+        private readonly HashSet<IntPtr> _topMostWindows = new();
+
         private Forms.NotifyIcon? _notifyIcon;
         private Forms.ToolStripMenuItem? _startupMenuItem;
+        private Forms.ToolStripMenuItem? _unpinAllTopMostMenuItem;
         private IntPtr _hookId = IntPtr.Zero;
         private LowLevelKeyboardProc? _proc;
         private OsdNotificationWindow? _osdWindow;
 
         private bool _comboActive = false;
+        private bool _swallowTildeUp = false;
         private bool _isExplicitExit = false;
         private bool _cleanedUp = false;
 
@@ -67,6 +87,9 @@ namespace WindowSwitcher
         private const int WM_SYSKEYDOWN = 0x0104;
         private const int WM_SYSKEYUP = 0x0105;
 
+        private const uint LLKHF_EXTENDED = 0x00000001;
+        private const uint LLKHF_INJECTED = 0x00000010;
+
         private const int VK_SHIFT = 0x10;
         private const int VK_CONTROL = 0x11;
         private const int VK_MENU = 0x12;
@@ -78,24 +101,52 @@ namespace WindowSwitcher
         private const int VK_RMENU = 0xA5;
         private const int VK_LWIN = 0x5B;
         private const int VK_RWIN = 0x5C;
+        private const int VK_OEM_3 = 0xC0;
+        private const uint SC_TILDE = 0x29;
 
         private const uint GA_ROOT = 2;
         private const int SW_SHOWMAXIMIZED = 3;
         private const int SW_RESTORE = 9;
         private const uint WPF_RESTORETOMAXIMIZED = 0x0002;
 
+        private const int GWL_EXSTYLE = -20;
+        private const long WS_EX_TOPMOST = 0x00000008L;
+
+        private static readonly IntPtr HWND_TOPMOST = new(-1);
+        private static readonly IntPtr HWND_NOTOPMOST = new(-2);
+        private const uint SWP_NOSIZE = 0x0001;
+        private const uint SWP_NOMOVE = 0x0002;
+        private const uint SWP_NOACTIVATE = 0x0010;
+        private const uint SWP_TOPMOST_FLAGS = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+
         public MainWindow()
         {
             InitializeComponent();
             ItemsListBox.ItemsSource = Windows;
-            Windows.CollectionChanged += (_, _) =>
-                EmptyNotice.Visibility = Windows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            Windows.CollectionChanged += (_, _) => UpdateListUiState();
 
             _osdWindow = new OsdNotificationWindow();
             SetupTray();
+            UpdateListUiState();
+            SyncStartupUi();
 
             _proc = HookCallback;
             _hookId = SetHook(_proc);
+        }
+
+        private void UpdateListUiState()
+        {
+            EmptyNotice.Visibility = Windows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            PinnedCountText.Text = $"{Windows.Count} / {MaxCount}";
+            ClearAllButton.IsEnabled = Windows.Count > 0;
+        }
+
+        private void SyncStartupUi()
+        {
+            bool enabled = IsStartupEnabled();
+            StartupToggle.IsChecked = enabled;
+            if (_startupMenuItem != null)
+                _startupMenuItem.Checked = enabled;
         }
 
         protected override void OnClosing(CancelEventArgs e)
@@ -119,6 +170,17 @@ namespace WindowSwitcher
 
         private void MinimizeButton_Click(object sender, RoutedEventArgs e) => Hide();
 
+        private void StartupToggle_Click(object sender, RoutedEventArgs e)
+        {
+            bool target = StartupToggle.IsChecked == true;
+            SetStartupEnabled(target);
+            SyncStartupUi();
+        }
+
+        private void UnpinAllTopMost_Click(object sender, RoutedEventArgs e) => UnpinAllTopMost(showOsd: true);
+
+        private void ExitButton_Click(object sender, RoutedEventArgs e) => ShutdownApp();
+
         private void WindowItem_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             e.Handled = true;
@@ -135,11 +197,26 @@ namespace WindowSwitcher
                     if (Windows[i].Hwnd == hwnd)
                     {
                         Windows[i].Title = GetCleanShortTitle(hwnd);
+                        Windows[i].IsTopMost = IsWindowTopMost(hwnd);
                         ForceActivateWindow(hwnd);
-                        _osdWindow?.ShowNotification($"{i + 1}/{Windows.Count}", Windows[i].Title, "#0A84FF", hwnd);
+                        _osdWindow?.ShowNotification($"{i + 1}/{Windows.Count}", Windows[i].Title, "#23282E", "#E6E9ED", hwnd);
                         break;
                     }
                 }
+            }
+        }
+
+        private void ToggleTopMostItem_Click(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            if (sender is System.Windows.Controls.Button btn && btn.Tag is IntPtr hwnd)
+            {
+                if (!IsWindow(hwnd))
+                {
+                    RemoveByHwnd(hwnd, showOsd: false);
+                    return;
+                }
+                ToggleWindowTopMost(hwnd);
             }
         }
 
@@ -148,6 +225,10 @@ namespace WindowSwitcher
             var contextMenu = new Forms.ContextMenuStrip();
             contextMenu.Items.Add("Show / Hide Panel", null, (_, _) => ToggleWindowVisibility());
             contextMenu.Items.Add("Clear All Windows", null, (_, _) => ResetListWithNotification("Clear"));
+
+            _unpinAllTopMostMenuItem = new Forms.ToolStripMenuItem("Unpin All Always-on-Top", null, (_, _) => UnpinAllTopMost(showOsd: true));
+            contextMenu.Items.Add(_unpinAllTopMostMenuItem);
+
             contextMenu.Items.Add(new Forms.ToolStripSeparator());
 
             _startupMenuItem = new Forms.ToolStripMenuItem("Start with Windows")
@@ -158,7 +239,7 @@ namespace WindowSwitcher
             _startupMenuItem.Click += (_, _) =>
             {
                 SetStartupEnabled(_startupMenuItem.Checked);
-                _startupMenuItem.Checked = IsStartupEnabled();
+                SyncStartupUi();
             };
             contextMenu.Items.Add(_startupMenuItem);
 
@@ -167,15 +248,15 @@ namespace WindowSwitcher
 
             contextMenu.Opening += (_, _) =>
             {
-                if (_startupMenuItem != null)
-                    _startupMenuItem.Checked = IsStartupEnabled();
+                SyncStartupUi();
+                UpdateTopMostStatusUi();
             };
 
             _notifyIcon = new Forms.NotifyIcon
             {
                 Icon = LoadAppIcon(),
                 Visible = true,
-                Text = "Window Switcher",
+                Text = "Window Switcher — Click to open, right-click for options",
                 ContextMenuStrip = contextMenu
             };
 
@@ -184,6 +265,32 @@ namespace WindowSwitcher
                 if (e.Button == Forms.MouseButtons.Left)
                     ToggleWindowVisibility();
             };
+        }
+
+        private void UpdateTopMostStatusUi()
+        {
+            _topMostWindows.RemoveWhere(h => !IsWindow(h) || !IsWindowTopMost(h));
+            int count = _topMostWindows.Count;
+
+            if (_unpinAllTopMostMenuItem != null)
+            {
+                _unpinAllTopMostMenuItem.Text = count > 0
+                    ? $"Unpin All Always-on-Top ({count})"
+                    : "Unpin All Always-on-Top";
+                _unpinAllTopMostMenuItem.Enabled = count > 0;
+            }
+
+            if (count > 0)
+            {
+                TopMostCountText.Text = count == 1
+                    ? "1 window floating on top"
+                    : $"{count} windows floating on top";
+                TopMostStatusBar.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                TopMostStatusBar.Visibility = Visibility.Collapsed;
+            }
         }
 
         private static bool IsStartupEnabled()
@@ -235,14 +342,14 @@ namespace WindowSwitcher
             catch { }
         }
 
-        private static System.Drawing.Icon LoadAppIcon()
+        private static Drawing.Icon LoadAppIcon()
         {
             try
             {
                 string? exePath = Environment.ProcessPath;
                 if (!string.IsNullOrWhiteSpace(exePath) && File.Exists(exePath))
                 {
-                    var extracted = System.Drawing.Icon.ExtractAssociatedIcon(exePath);
+                    var extracted = Drawing.Icon.ExtractAssociatedIcon(exePath);
                     if (extracted != null) return extracted;
                 }
             }
@@ -251,28 +358,25 @@ namespace WindowSwitcher
             return GenerateFallbackIcon();
         }
 
-        private static System.Drawing.Icon GenerateFallbackIcon()
+        private static Drawing.Icon GenerateFallbackIcon()
         {
-            using var bitmap = new Bitmap(32, 32);
-            using (var g = Graphics.FromImage(bitmap))
+            using var bitmap = new Drawing.Bitmap(32, 32);
+            using (var g = Drawing.Graphics.FromImage(bitmap))
             {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.SmoothingMode = Drawing2D.SmoothingMode.AntiAlias;
 
-                using var backBrush = new SolidBrush(Color.FromArgb(160, 90, 90, 95));
-                g.FillRoundedRectangle(backBrush, 2, 2, 19, 19, 4);
+                using var backBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(200, 74, 126, 120));
+                g.FillRoundedRectangle(backBrush, 2, 2, 19, 19, 5);
 
-                using var frontBrush = new SolidBrush(Color.FromArgb(255, 10, 132, 255));
-                g.FillRoundedRectangle(frontBrush, 10, 10, 19, 19, 4);
-
-                using var borderPen = new Pen(Color.FromArgb(180, 255, 255, 255), 1.2f);
-                g.DrawRoundedRectangle(borderPen, 10, 10, 19, 19, 4);
+                using var frontBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(255, 118, 214, 200));
+                g.FillRoundedRectangle(frontBrush, 10, 10, 19, 19, 5);
             }
 
             IntPtr hIcon = bitmap.GetHicon();
             try
             {
-                using var temp = System.Drawing.Icon.FromHandle(hIcon);
-                return (System.Drawing.Icon)temp.Clone();
+                using var temp = Drawing.Icon.FromHandle(hIcon);
+                return (Drawing.Icon)temp.Clone();
             }
             finally
             {
@@ -304,23 +408,39 @@ namespace WindowSwitcher
             for (int i = Windows.Count - 1; i >= 0; i--)
             {
                 if (!IsWindow(Windows[i].Hwnd))
+                {
                     Windows.RemoveAt(i);
+                }
                 else
+                {
                     Windows[i].Title = GetCleanShortTitle(Windows[i].Hwnd);
+                    Windows[i].IsTopMost = IsWindowTopMost(Windows[i].Hwnd);
+                }
             }
+            UpdateListUiState();
+            UpdateTopMostStatusUi();
+            SyncStartupUi();
         }
 
         private void ShowAtBottomRight()
         {
-            if (double.IsNaN(Left) || Left <= 0)
+            var workingArea = SystemParameters.WorkArea;
+            if (Height > workingArea.Height - 24)
+                Height = Math.Max(MinHeight, workingArea.Height - 24);
+
+            if (double.IsNaN(Left) || Left <= 0 || Left > workingArea.Right - 40 || Top > workingArea.Bottom - 40)
             {
-                var workingArea = SystemParameters.WorkArea;
                 Left = workingArea.Right - Width - 10;
                 Top = workingArea.Bottom - Height - 10;
             }
             Show();
             if (WindowState == WindowState.Minimized)
                 WindowState = WindowState.Normal;
+
+            var myHwnd = new WindowInteropHelper(this).Handle;
+            if (myHwnd != IntPtr.Zero)
+                SetWindowPos(myHwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_TOPMOST_FLAGS);
+
             Activate();
         }
 
@@ -337,13 +457,29 @@ namespace WindowSwitcher
         {
             if (nCode >= 0)
             {
-                int vkCode = Marshal.ReadInt32(lParam);
+                var hook = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
+
+                if ((hook.flags & LLKHF_INJECTED) != 0)
+                    return CallNextHookEx(_hookId, nCode, wParam, lParam);
+
+                int vkCode = (int)hook.vkCode;
+                bool isTilde = IsTildeKey(vkCode, hook.scanCode, hook.flags);
                 bool isKeyDown = (wParam == (IntPtr)WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN);
                 bool isKeyUp = (wParam == (IntPtr)WM_KEYUP || wParam == (IntPtr)WM_SYSKEYUP);
 
-                if (isKeyUp && (IsWinKey(vkCode) || IsCtrlKey(vkCode) || IsAltKey(vkCode) || IsShiftKey(vkCode)))
+                if (isKeyUp)
                 {
-                    _comboActive = false;
+                    if (isTilde && _swallowTildeUp)
+                    {
+                        _swallowTildeUp = false;
+                        _comboActive = false;
+                        return (IntPtr)1;
+                    }
+
+                    if (IsWinKey(vkCode) || IsCtrlKey(vkCode) || IsAltKey(vkCode) || IsShiftKey(vkCode) || isTilde)
+                    {
+                        _comboActive = false;
+                    }
                 }
 
                 if (isKeyDown)
@@ -353,10 +489,23 @@ namespace WindowSwitcher
                     bool altPressed = IsAltKey(vkCode) || IsAsyncDown(VK_LMENU) || IsAsyncDown(VK_RMENU) || IsAsyncDown(VK_MENU);
                     bool shiftPressed = IsShiftKey(vkCode) || IsAsyncDown(VK_LSHIFT) || IsAsyncDown(VK_RSHIFT) || IsAsyncDown(VK_SHIFT);
 
-                    // بازیابی خودکار در صورت از دست رفتن WM_KEYUP (مثلاً پس از UAC یا قفل صفحه Win+L)
-                    if (_comboActive && (!winPressed || (!ctrlPressed && !altPressed && !shiftPressed)))
+                    if (_comboActive && (!winPressed || (!ctrlPressed && !altPressed && !shiftPressed && !isTilde)))
                     {
                         _comboActive = false;
+                    }
+
+                    if (_comboActive && isTilde && winPressed)
+                    {
+                        return (IntPtr)1;
+                    }
+
+                    if (!_comboActive && winPressed && isTilde && !ctrlPressed && !altPressed && !shiftPressed)
+                    {
+                        _comboActive = true;
+                        _swallowTildeUp = true;
+                        SuppressStartMenu();
+                        Dispatcher.BeginInvoke(ToggleActiveWindowTopMost);
+                        return (IntPtr)1;
                     }
 
                     if (!_comboActive && winPressed && (IsWinKey(vkCode) || IsCtrlKey(vkCode) || IsAltKey(vkCode) || IsShiftKey(vkCode)))
@@ -394,6 +543,13 @@ namespace WindowSwitcher
             keybd_event(0xFF, 0, 0x0002, UIntPtr.Zero);
         }
 
+        private static bool IsTildeKey(int vkCode, uint scanCode, uint flags)
+        {
+            if (scanCode == SC_TILDE && (flags & LLKHF_EXTENDED) == 0) return true;
+            if (scanCode == 0 && vkCode == VK_OEM_3) return true;
+            return false;
+        }
+
         private static bool IsWinKey(int vk) => vk == VK_LWIN || vk == VK_RWIN;
         private static bool IsCtrlKey(int vk) => vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_CONTROL;
         private static bool IsAltKey(int vk) => vk == VK_LMENU || vk == VK_RMENU || vk == VK_MENU;
@@ -416,10 +572,100 @@ namespace WindowSwitcher
             var className = new StringBuilder(128);
             GetClassName(fg, className, className.Capacity);
             string cls = className.ToString();
-            if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd")
+            if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd"
+                or "Windows.UI.Core.CoreWindow" or "NotifyIconOverflowWindow" or "TaskListThumbnailWnd")
                 return IntPtr.Zero;
 
             return fg;
+        }
+
+        private static bool IsWindowTopMost(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return false;
+            long exStyle = GetWindowLongPtrCompat(hwnd, GWL_EXSTYLE).ToInt64();
+            return (exStyle & WS_EX_TOPMOST) != 0;
+        }
+
+        private void ToggleActiveWindowTopMost()
+        {
+            IntPtr active = GetValidActiveWindow();
+            if (active == IntPtr.Zero) return;
+
+            ToggleWindowTopMost(active);
+        }
+
+        private void ToggleWindowTopMost(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return;
+
+            string shortTitle = GetCleanShortTitle(hwnd);
+            bool currentlyTopMost = IsWindowTopMost(hwnd);
+            bool targetTopMost = !currentlyTopMost;
+
+            SetWindowPos(
+                hwnd,
+                targetTopMost ? HWND_TOPMOST : HWND_NOTOPMOST,
+                0, 0, 0, 0,
+                SWP_TOPMOST_FLAGS);
+
+            bool actualTopMost = IsWindowTopMost(hwnd);
+            if (actualTopMost != targetTopMost)
+            {
+                _osdWindow?.ShowNotification("Blocked", $"{shortTitle} (Admin)", "#3F2426", "#F2B8B5", hwnd);
+                return;
+            }
+
+            if (actualTopMost)
+            {
+                _topMostWindows.Add(hwnd);
+                _osdWindow?.ShowNotification("On Top", shortTitle, "#1B3A36", "#76D6C8", hwnd);
+            }
+            else
+            {
+                _topMostWindows.Remove(hwnd);
+                _osdWindow?.ShowNotification("Normal", shortTitle, "#262B32", "#C8CFD8", hwnd);
+            }
+
+            foreach (var entry in Windows)
+            {
+                if (entry.Hwnd == hwnd)
+                {
+                    entry.IsTopMost = actualTopMost;
+                    break;
+                }
+            }
+
+            UpdateTopMostStatusUi();
+        }
+
+        private void UnpinAllTopMost(bool showOsd)
+        {
+            int unpinnedCount = 0;
+            foreach (IntPtr hwnd in _topMostWindows.ToArray())
+            {
+                if (IsWindow(hwnd) && IsWindowTopMost(hwnd))
+                {
+                    SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_TOPMOST_FLAGS);
+                    if (!IsWindowTopMost(hwnd))
+                        unpinnedCount++;
+                }
+            }
+            _topMostWindows.Clear();
+
+            foreach (var entry in Windows)
+            {
+                entry.IsTopMost = IsWindow(entry.Hwnd) && IsWindowTopMost(entry.Hwnd);
+            }
+
+            UpdateTopMostStatusUi();
+
+            if (showOsd)
+            {
+                if (unpinnedCount > 0)
+                    _osdWindow?.ShowNotification("Unpinned", $"{unpinnedCount} window(s) restored", "#262B32", "#C8CFD8", GetForegroundWindow());
+                else
+                    _osdWindow?.ShowNotification("On Top", "No floating windows", "#262B32", "#C8CFD8", GetForegroundWindow());
+            }
         }
 
         private static string GetCleanShortTitle(IntPtr hwnd)
@@ -465,19 +711,24 @@ namespace WindowSwitcher
                 if (Windows[i].Hwnd == active)
                 {
                     Windows.RemoveAt(i);
-                    _osdWindow?.ShowNotification("Removed", $"{shortTitle} ({Windows.Count}/{MaxCount})", "#FF453A", active);
+                    _osdWindow?.ShowNotification("Removed", $"{shortTitle} ({Windows.Count}/{MaxCount})", "#3F2426", "#F2B8B5", active);
                     return;
                 }
             }
 
             if (Windows.Count >= MaxCount)
             {
-                _osdWindow?.ShowNotification("Full", $"Max {MaxCount} windows", "#FF9F0A", active);
+                _osdWindow?.ShowNotification("Full", $"Max {MaxCount} windows", "#3A3122", "#E8C58E", active);
                 return;
             }
 
-            Windows.Add(new WindowEntry { Hwnd = active, Title = shortTitle });
-            _osdWindow?.ShowNotification("Pinned", $"{shortTitle} ({Windows.Count}/{MaxCount})", "#30D158", active);
+            Windows.Add(new WindowEntry
+            {
+                Hwnd = active,
+                Title = shortTitle,
+                IsTopMost = IsWindowTopMost(active)
+            });
+            _osdWindow?.ShowNotification("Pinned", $"{shortTitle} ({Windows.Count}/{MaxCount})", "#1B3A36", "#76D6C8", active);
         }
 
         private void CycleWindows()
@@ -490,7 +741,7 @@ namespace WindowSwitcher
 
             if (Windows.Count == 0)
             {
-                _osdWindow?.ShowNotification("Empty", "No pinned windows", "#FF9F0A", GetForegroundWindow());
+                _osdWindow?.ShowNotification("Empty", "No pinned windows", "#262B32", "#C8CFD8", GetForegroundWindow());
                 return;
             }
 
@@ -508,9 +759,10 @@ namespace WindowSwitcher
             int nextIndex = (index + 1) % Windows.Count;
             var targetEntry = Windows[nextIndex];
             targetEntry.Title = GetCleanShortTitle(targetEntry.Hwnd);
+            targetEntry.IsTopMost = IsWindowTopMost(targetEntry.Hwnd);
 
             ForceActivateWindow(targetEntry.Hwnd);
-            _osdWindow?.ShowNotification($"{nextIndex + 1}/{Windows.Count}", targetEntry.Title, "#0A84FF", targetEntry.Hwnd);
+            _osdWindow?.ShowNotification($"{nextIndex + 1}/{Windows.Count}", targetEntry.Title, "#1B3A36", "#B8F2E8", targetEntry.Hwnd);
         }
 
         private void ForceActivateWindow(IntPtr target)
@@ -557,7 +809,7 @@ namespace WindowSwitcher
         private void ResetListWithNotification(string badge)
         {
             Windows.Clear();
-            _osdWindow?.ShowNotification(badge, "All windows cleared", "#BF5AF2", GetForegroundWindow());
+            _osdWindow?.ShowNotification(badge, "All pinned windows cleared", "#262B32", "#C8CFD8", GetForegroundWindow());
         }
 
         private void RemoveByHwnd(IntPtr hwnd, bool showOsd)
@@ -569,7 +821,7 @@ namespace WindowSwitcher
                     string removedTitle = Windows[i].Title;
                     Windows.RemoveAt(i);
                     if (showOsd)
-                        _osdWindow?.ShowNotification("Removed", removedTitle, "#FF453A", hwnd);
+                        _osdWindow?.ShowNotification("Removed", removedTitle, "#3F2426", "#F2B8B5", hwnd);
                     break;
                 }
             }
@@ -595,6 +847,8 @@ namespace WindowSwitcher
         {
             if (_cleanedUp) return;
             _cleanedUp = true;
+
+            try { UnpinAllTopMost(showOsd: false); } catch { }
 
             if (_hookId != IntPtr.Zero)
             {
@@ -628,6 +882,16 @@ namespace WindowSwitcher
 
         #region Win32 API
         [StructLayout(LayoutKind.Sequential)]
+        private struct KBDLLHOOKSTRUCT
+        {
+            public uint vkCode;
+            public uint scanCode;
+            public uint flags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         private struct Win32Point { public int X; public int Y; }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -643,6 +907,19 @@ namespace WindowSwitcher
             public Win32Point ptMaxPosition;
             public Win32Rect rcNormalPosition;
         }
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+        private static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)]
+        private static extern IntPtr GetWindowLong32(IntPtr hWnd, int nIndex);
+
+        private static IntPtr GetWindowLongPtrCompat(IntPtr hWnd, int nIndex) =>
+            IntPtr.Size == 8 ? GetWindowLongPtr64(hWnd, nIndex) : GetWindowLong32(hWnd, nIndex);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
@@ -675,12 +952,29 @@ namespace WindowSwitcher
         private readonly DispatcherTimer _hideTimer;
 
         private const int GWL_EXSTYLE = -20;
-        private const int WS_EX_TRANSPARENT = 0x00000020;
-        private const int WS_EX_TOOLWINDOW = 0x00000080;
-        private const int WS_EX_NOACTIVATE = 0x08000000;
+        private const long WS_EX_TRANSPARENT = 0x00000020L;
+        private const long WS_EX_TOOLWINDOW = 0x00000080L;
+        private const long WS_EX_NOACTIVATE = 0x08000000L;
 
-        [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hwnd, int index);
-        [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr hwnd, int index, int newStyle);
+        private static readonly IntPtr HWND_TOPMOST = new(-1);
+        private const uint SWP_TOPMOST_FLAGS = 0x0001 | 0x0002 | 0x0010;
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+        private static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+        private static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)]
+        private static extern IntPtr GetWindowLong32(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)]
+        private static extern IntPtr SetWindowLong32(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
         [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hWnd);
 
         public OsdNotificationWindow()
@@ -688,6 +982,7 @@ namespace WindowSwitcher
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = System.Windows.Media.Brushes.Transparent;
+            FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI");
             Topmost = true;
             ShowInTaskbar = false;
             ShowActivated = false;
@@ -698,17 +993,17 @@ namespace WindowSwitcher
 
             var outerBorder = new System.Windows.Controls.Border
             {
-                CornerRadius = new CornerRadius(10),
-                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(215, 22, 22, 26)),
-                BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(50, 255, 255, 255)),
+                CornerRadius = new CornerRadius(18),
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(238, 22, 25, 29)),
+                BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(255, 48, 55, 64)),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(10, 6, 12, 6),
-                Margin = new Thickness(8),
+                Padding = new Thickness(8, 6, 14, 6),
+                Margin = new Thickness(10),
                 Effect = new System.Windows.Media.Effects.DropShadowEffect
                 {
-                    BlurRadius = 10,
-                    ShadowDepth = 2,
-                    Opacity = 0.35,
+                    BlurRadius = 14,
+                    ShadowDepth = 3,
+                    Opacity = 0.4,
                     Color = System.Windows.Media.Colors.Black
                 }
             };
@@ -721,28 +1016,28 @@ namespace WindowSwitcher
 
             _badgeBorder = new System.Windows.Controls.Border
             {
-                CornerRadius = new CornerRadius(5),
-                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(10, 132, 255)),
-                Padding = new Thickness(6, 2, 6, 2),
-                Margin = new Thickness(0, 0, 8, 0),
+                CornerRadius = new CornerRadius(11),
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(27, 58, 54)),
+                Padding = new Thickness(9, 3, 9, 3),
+                Margin = new Thickness(0, 0, 9, 0),
                 VerticalAlignment = VerticalAlignment.Center
             };
 
             _shortcutText = new System.Windows.Controls.TextBlock
             {
-                Foreground = System.Windows.Media.Brushes.White,
-                FontSize = 10.5,
-                FontWeight = FontWeights.Bold,
+                Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(118, 214, 200)),
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center
             };
             _badgeBorder.Child = _shortcutText;
 
             _actionText = new System.Windows.Controls.TextBlock
             {
-                Foreground = System.Windows.Media.Brushes.White,
-                FontSize = 11.5,
+                Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(230, 233, 237)),
+                FontSize = 12,
                 FontWeight = FontWeights.Medium,
-                MaxWidth = 180,
+                MaxWidth = 210,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -756,7 +1051,7 @@ namespace WindowSwitcher
             _hideTimer.Tick += (_, _) =>
             {
                 _hideTimer.Stop();
-                var fadeOut = new DoubleAnimation(0, TimeSpan.FromMilliseconds(250));
+                var fadeOut = new DoubleAnimation(0, TimeSpan.FromMilliseconds(220));
                 fadeOut.Completed += (_, _) => Hide();
                 BeginAnimation(OpacityProperty, fadeOut);
             };
@@ -766,20 +1061,30 @@ namespace WindowSwitcher
         {
             base.OnSourceInitialized(e);
             var hwnd = new WindowInteropHelper(this).Handle;
-            int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
-            SetWindowLong(hwnd, GWL_EXSTYLE, exStyle | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+            long exStyle = (IntPtr.Size == 8 ? GetWindowLongPtr64(hwnd, GWL_EXSTYLE) : GetWindowLong32(hwnd, GWL_EXSTYLE)).ToInt64();
+            var newStyle = new IntPtr(exStyle | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+            if (IntPtr.Size == 8)
+                SetWindowLongPtr64(hwnd, GWL_EXSTYLE, newStyle);
+            else
+                SetWindowLong32(hwnd, GWL_EXSTYLE, newStyle);
         }
 
-        public void ShowNotification(string badge, string message, string hexBadgeColor, IntPtr targetHwnd = default)
+        public void ShowNotification(string badge, string message, string hexBadgeBg, string hexBadgeFg, IntPtr targetHwnd = default)
         {
             _shortcutText.Text = badge;
             _actionText.Text = message;
 
-            var color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hexBadgeColor);
-            _badgeBorder.Background = new System.Windows.Media.SolidColorBrush(color);
+            var bg = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hexBadgeBg);
+            var fg = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hexBadgeFg);
+            _badgeBorder.Background = new System.Windows.Media.SolidColorBrush(bg);
+            _shortcutText.Foreground = new System.Windows.Media.SolidColorBrush(fg);
 
             if (!IsVisible) Show();
             UpdateLayout();
+
+            var osdHwnd = new WindowInteropHelper(this).Handle;
+            if (osdHwnd != IntPtr.Zero)
+                SetWindowPos(osdHwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_TOPMOST_FLAGS);
 
             Forms.Screen screen = (targetHwnd != IntPtr.Zero && IsWindow(targetHwnd))
                 ? Forms.Screen.FromHandle(targetHwnd)
@@ -805,16 +1110,16 @@ namespace WindowSwitcher
 
             _hideTimer.Stop();
             BeginAnimation(OpacityProperty, null);
-            Opacity = 0.95;
+            Opacity = 0.98;
             _hideTimer.Start();
         }
     }
 
     public static class GraphicsExtensions
     {
-        public static void FillRoundedRectangle(this Graphics g, Brush brush, int x, int y, int width, int height, int radius)
+        public static void FillRoundedRectangle(this Drawing.Graphics g, Drawing.Brush brush, int x, int y, int width, int height, int radius)
         {
-            using var path = new GraphicsPath();
+            using var path = new Drawing2D.GraphicsPath();
             path.AddArc(x, y, radius, radius, 180, 90);
             path.AddArc(x + width - radius, y, radius, radius, 270, 90);
             path.AddArc(x + width - radius, y + height - radius, radius, radius, 0, 90);
@@ -823,9 +1128,9 @@ namespace WindowSwitcher
             g.FillPath(brush, path);
         }
 
-        public static void DrawRoundedRectangle(this Graphics g, Pen pen, int x, int y, int width, int height, int radius)
+        public static void DrawRoundedRectangle(this Drawing.Graphics g, Drawing.Pen pen, int x, int y, int width, int height, int radius)
         {
-            using var path = new GraphicsPath();
+            using var path = new Drawing2D.GraphicsPath();
             path.AddArc(x, y, radius, radius, 180, 90);
             path.AddArc(x + width - radius, y, radius, radius, 270, 90);
             path.AddArc(x + width - radius, y + height - radius, radius, radius, 0, 90);

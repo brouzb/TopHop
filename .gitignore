@@ -1,5 +1,8 @@
 bin/
 obj/
+target/
+WindowSwitcherRust/target/
 Output_Setup/
 *.user
 *.suo
+*.pdb
