@@ -1,5 +1,7 @@
 # TopHop
 
+[![CI](https://github.com/brouzb/TopHop/actions/workflows/ci.yml/badge.svg)](https://github.com/brouzb/TopHop/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/brouzb/TopHop?color=2ea043)](https://github.com/brouzb/TopHop/releases/latest) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Platform](https://img.shields.io/badge/Windows-10%20%26%2011%20x64-0078D4)](https://github.com/brouzb/TopHop/releases/latest) [![Rust](https://img.shields.io/badge/Rust-zero%20external%20crates-orange)](DECISIONS.md)
+
 Ultra-lightweight native Rust utility for Windows 10 & 11 (x64) built to solve everyday desktop friction: instant switching between pinned windows without breaking window sizes, single-window Always on Top (`Win + ~`) with a live per-window unpin list, click-only timed Keep-Awake with decimal hours, and one-click centering for the active window (including maximized windows).
 
 ![TopHop System Tray Panel](assets/screenshot.jpg)

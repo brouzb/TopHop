@@ -26,7 +26,7 @@ pub(crate) enum AwakeMode {
     Display,
 }
 
-#[derive(Copy, Clone, PartialEq, Eq)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub(crate) enum ParsedHours {
     Empty,
     Valid(u64),
@@ -313,5 +313,53 @@ pub(crate) fn format_human_duration(secs: u64) -> String {
         (0, m, s) if m > 0 && s > 0 => format!("{m}m {s}s"),
         (0, m, 0) if m > 0 => format!("{m} min"),
         _ => format!("{s} sec"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_decimal_and_whole_hour_inputs() {
+        assert_eq!(parse_hours_input(".5"), ParsedHours::Valid(1800));
+        assert_eq!(parse_hours_input("0.5"), ParsedHours::Valid(1800));
+        assert_eq!(parse_hours_input("1.1"), ParsedHours::Valid(3960));
+        assert_eq!(parse_hours_input("2"), ParsedHours::Valid(7200));
+        assert_eq!(parse_hours_input("1."), ParsedHours::Valid(3600));
+        assert_eq!(parse_hours_input("24"), ParsedHours::Valid(86400));
+    }
+
+    #[test]
+    fn rejects_empty_invalid_and_out_of_range_inputs() {
+        assert_eq!(parse_hours_input(""), ParsedHours::Empty);
+        assert_eq!(parse_hours_input("   "), ParsedHours::Empty);
+        assert_eq!(parse_hours_input("."), ParsedHours::Invalid);
+        assert_eq!(parse_hours_input("abc"), ParsedHours::Invalid);
+        assert_eq!(parse_hours_input("0"), ParsedHours::TooShort);
+        assert_eq!(parse_hours_input("0.001"), ParsedHours::TooShort);
+        assert_eq!(parse_hours_input("24.5"), ParsedHours::TooLong);
+    }
+
+    #[test]
+    fn normalizes_persian_arabic_digits_and_separators() {
+        assert_eq!(normalize_input_char('\u{06F0}'), Some('0'));
+        assert_eq!(normalize_input_char('\u{06F5}'), Some('5'));
+        assert_eq!(normalize_input_char('\u{0663}'), Some('3'));
+        assert_eq!(normalize_input_char('\u{066B}'), Some('.'));
+        assert_eq!(normalize_input_char(','), Some('.'));
+        assert_eq!(normalize_input_char('/'), Some('.'));
+        assert_eq!(normalize_input_char('x'), None);
+    }
+
+    #[test]
+    fn formats_countdown_and_human_durations() {
+        assert_eq!(format_hms(1800), "30:00");
+        assert_eq!(format_hms(3960), "01:06:00");
+        assert_eq!(format_human_duration(1800), "30 min");
+        assert_eq!(format_human_duration(3600), "1 hr");
+        assert_eq!(format_human_duration(3960), "1h 6m");
+        assert_eq!(format_human_duration(7200), "2 hrs");
+        assert_eq!(format_human_duration(45), "45 sec");
     }
 }
