@@ -1,172 +1,138 @@
-#![allow(non_snake_case, non_camel_case_types, dead_code)]
-
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
+use std::sync::atomic::Ordering;
 
-type HWND = isize;
-type HMONITOR = isize;
-type WNDENUMPROC = Option<unsafe extern "system" fn(HWND, isize) -> i32>;
+use crate::state::LAST_ACTIVE_HWND;
+use crate::win32::*;
 
-const CASCADE_STEP_PX: i32 = 24;
-const MAX_CASCADE_STEPS: i32 = 5;
-const FULLSCREEN_TOLERANCE_PX: i32 = 12;
+const MIN_RESIZED_W: i32 = 360;
+const MIN_RESIZED_H: i32 = 240;
 
-const GWL_STYLE: i32 = -16;
-const GWL_EXSTYLE: i32 = -20;
-const GW_OWNER: u32 = 4;
-
-const WS_CHILD: u32 = 0x4000_0000;
-const WS_DISABLED: u32 = 0x0800_0000;
-const WS_MINIMIZE: u32 = 0x2000_0000;
-const WS_MAXIMIZE: u32 = 0x0100_0000;
-const WS_THICKFRAME: u32 = 0x0004_0000;
-
-const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
-const WS_EX_APPWINDOW: u32 = 0x0004_0000;
-const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
-
-const SW_HIDE: u32 = 0;
-const SW_SHOWMINIMIZED: u32 = 2;
-const SW_SHOWMAXIMIZED: u32 = 3;
-const SW_MINIMIZE: u32 = 6;
-const SW_SHOWMINNOACTIVE: u32 = 7;
-const SW_FORCEMINIMIZE: u32 = 11;
-
-const SWP_NOZORDER: u32 = 0x0004;
-const SWP_NOACTIVATE: u32 = 0x0010;
-const SWP_NOOWNERZORDER: u32 = 0x0200;
-
-const MONITOR_DEFAULTTOPRIMARY: u32 = 1;
-const MONITOR_DEFAULTTONEAREST: u32 = 2;
-
-const DWMWA_EXTENDED_FRAME_BOUNDS: u32 = 9;
-const DWMWA_CLOAKED: u32 = 14;
-
-#[repr(C)]
-#[derive(Copy, Clone, Default)]
-struct POINT {
-    x: i32,
-    y: i32,
-}
-
-#[repr(C)]
-#[derive(Copy, Clone, Default)]
-struct RECT {
-    left: i32,
-    top: i32,
-    right: i32,
-    bottom: i32,
-}
-
-#[repr(C)]
-struct WINDOWPLACEMENT {
-    length: u32,
-    flags: u32,
-    show_cmd: u32,
-    pt_min_position: POINT,
-    pt_max_position: POINT,
-    rc_normal_position: RECT,
-}
-
-#[repr(C)]
-struct MONITORINFO {
-    cb_size: u32,
-    rc_monitor: RECT,
-    rc_work: RECT,
-    dw_flags: u32,
-}
-
-#[link(name = "kernel32")]
-extern "system" {
-    fn GetCurrentProcessId() -> u32;
-}
-
-#[link(name = "dwmapi")]
-extern "system" {
-    fn DwmGetWindowAttribute(
+#[derive(Debug, Clone)]
+pub(crate) enum CenterOutcome {
+    Centered {
         hwnd: HWND,
-        dw_attribute: u32,
-        pv_attribute: *mut c_void,
-        cb_attribute: u32,
-    ) -> i32;
+        title: String,
+        resized: bool,
+    },
+    BlockedAdmin {
+        title: String,
+    },
+    NoActiveWindow,
 }
 
-#[link(name = "user32")]
-extern "system" {
-    fn EnumWindows(lp_enum_func: WNDENUMPROC, lparam: isize) -> i32;
-    fn IsWindowVisible(hwnd: HWND) -> i32;
-    fn IsIconic(hwnd: HWND) -> i32;
-    fn IsZoomed(hwnd: HWND) -> i32;
-    fn GetWindowThreadProcessId(hwnd: HWND, pid: *mut u32) -> u32;
-    fn GetWindowLongW(hwnd: HWND, index: i32) -> i32;
-    fn GetWindow(hwnd: HWND, cmd: u32) -> HWND;
-    fn GetWindowTextLengthW(hwnd: HWND) -> i32;
-    fn GetWindowTextW(hwnd: HWND, buf: *mut u16, max: i32) -> i32;
-    fn GetClassNameW(hwnd: HWND, buf: *mut u16, max: i32) -> i32;
-    fn GetWindowPlacement(hwnd: HWND, wp: *mut WINDOWPLACEMENT) -> i32;
-    fn GetWindowRect(hwnd: HWND, rect: *mut RECT) -> i32;
-    fn SetWindowPos(
-        hwnd: HWND,
-        insert_after: HWND,
-        x: i32,
-        y: i32,
-        cx: i32,
-        cy: i32,
-        flags: u32,
-    ) -> i32;
-    fn MonitorFromPoint(pt: POINT, flags: u32) -> HMONITOR;
-    fn MonitorFromWindow(hwnd: HWND, flags: u32) -> HMONITOR;
-    fn GetMonitorInfoW(hmon: HMONITOR, info: *mut MONITORINFO) -> i32;
-}
-
-#[derive(Debug, Default, Clone, Copy)]
-pub struct CenterReport {
-    pub moved: usize,
-    pub skipped: usize,
-}
-
-struct EnumContext {
-    own_pid: u32,
-    primary_monitor: HMONITOR,
-    work_area: RECT,
-    target_w: i32,
-    target_h: i32,
-    cascade: bool,
-    report: CenterReport,
-}
-
-pub fn center_all_windows(ratio_percent: u32, cascade: bool) -> CenterReport {
-    let ratio = (ratio_percent.clamp(40, 95) as f64) / 100.0;
-    let Some((primary_monitor, work_area)) = primary_work_area() else {
-        return CenterReport::default();
-    };
-
-    let work_w = work_area.right - work_area.left;
-    let work_h = work_area.bottom - work_area.top;
-    if work_w <= 0 || work_h <= 0 {
-        return CenterReport::default();
+/// Resolves the best visible user window to act on:
+/// 1) Tracked last active foreground window (captured via EVENT_SYSTEM_FOREGROUND before tray click)
+/// 2) Current foreground window (e.g. CLI --center-once)
+/// 3) Topmost visible non-minimized user window in Z-order fallback
+pub(crate) fn resolve_active_window(preferred_hwnd: HWND, panel_hwnd: HWND, osd_hwnd: HWND) -> Option<(HWND, String)> {
+    if let Some(hwnd) = validate_candidate(preferred_hwnd, panel_hwnd, osd_hwnd) {
+        return Some((hwnd, get_clean_short_title(hwnd)));
     }
 
-    let mut ctx = EnumContext {
-        own_pid: unsafe { GetCurrentProcessId() },
-        primary_monitor,
-        work_area,
-        target_w: ((work_w as f64) * ratio).round() as i32,
-        target_h: ((work_h as f64) * ratio).round() as i32,
-        cascade,
-        report: CenterReport::default(),
-    };
-
-    unsafe {
-        EnumWindows(Some(enum_windows_proc), &mut ctx as *mut EnumContext as isize);
+    let fg = unsafe { GetForegroundWindow() };
+    if let Some(hwnd) = validate_candidate(fg, panel_hwnd, osd_hwnd) {
+        return Some((hwnd, get_clean_short_title(hwnd)));
     }
 
-    ctx.report
+    find_topmost_user_window(panel_hwnd, osd_hwnd).map(|h| (h, get_clean_short_title(h)))
 }
 
-fn primary_work_area() -> Option<(HMONITOR, RECT)> {
+fn validate_candidate(raw_hwnd: HWND, panel_hwnd: HWND, osd_hwnd: HWND) -> Option<HWND> {
+    if raw_hwnd == 0 {
+        return None;
+    }
+    let root = unsafe {
+        let r = GetAncestor(raw_hwnd, GA_ROOT);
+        if r != 0 { r } else { raw_hwnd }
+    };
+    if !is_valid_user_window(root, panel_hwnd, osd_hwnd) {
+        return None;
+    }
+    if is_minimized_window(root) {
+        return None;
+    }
+    Some(root)
+}
+
+struct ZScanCtx {
+    panel_hwnd: HWND,
+    osd_hwnd: HWND,
+    found: HWND,
+}
+
+fn find_topmost_user_window(panel_hwnd: HWND, osd_hwnd: HWND) -> Option<HWND> {
+    let mut ctx = ZScanCtx {
+        panel_hwnd,
+        osd_hwnd,
+        found: 0,
+    };
     unsafe {
-        let hmon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        EnumWindows(Some(z_scan_proc), &mut ctx as *mut ZScanCtx as isize);
+    }
+    if ctx.found != 0 { Some(ctx.found) } else { None }
+}
+
+unsafe extern "system" fn z_scan_proc(hwnd: HWND, lparam: isize) -> i32 {
+    let ctx = &mut *(lparam as *mut ZScanCtx);
+    if is_valid_user_window(hwnd, ctx.panel_hwnd, ctx.osd_hwnd) && !is_minimized_window(hwnd) {
+        ctx.found = hwnd;
+        return 0;
+    }
+    1
+}
+
+fn is_minimized_window(hwnd: HWND) -> bool {
+    unsafe {
+        if IsIconic(hwnd) != 0 {
+            return true;
+        }
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        if (style & WS_MINIMIZE) != 0 {
+            return true;
+        }
+        let mut wp: WINDOWPLACEMENT = zeroed();
+        wp.length = size_of::<WINDOWPLACEMENT>() as u32;
+        if GetWindowPlacement(hwnd, &mut wp) != 0 {
+            let cmd = wp.show_cmd;
+            if cmd == (SW_HIDE as u32)
+                || cmd == SW_SHOWMINIMIZED
+                || cmd == SW_MINIMIZE
+                || cmd == SW_SHOWMINNOACTIVE
+                || cmd == SW_FORCEMINIMIZE
+            {
+                return true;
+            }
+        }
+        let mut rect: RECT = zeroed();
+        if GetWindowRect(hwnd, &mut rect) != 0 && rect.left <= -30000 && rect.top <= -30000 {
+            return true;
+        }
+        false
+    }
+}
+
+fn is_maximized_window(hwnd: HWND) -> bool {
+    unsafe {
+        if IsZoomed(hwnd) != 0 {
+            return true;
+        }
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        if (style & WS_MAXIMIZE) != 0 {
+            return true;
+        }
+        let mut wp: WINDOWPLACEMENT = zeroed();
+        wp.length = size_of::<WINDOWPLACEMENT>() as u32;
+        GetWindowPlacement(hwnd, &mut wp) != 0 && wp.show_cmd == (SW_SHOWMAXIMIZED as u32)
+    }
+}
+
+fn target_monitor_work_area(hwnd: HWND) -> Option<RECT> {
+    unsafe {
+        let mut hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if hmon == 0 {
+            hmon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        }
         if hmon == 0 {
             return None;
         }
@@ -175,200 +141,8 @@ fn primary_work_area() -> Option<(HMONITOR, RECT)> {
         if GetMonitorInfoW(hmon, &mut info) == 0 {
             return None;
         }
-        Some((hmon, info.rc_work))
+        Some(info.rc_work)
     }
-}
-
-unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: isize) -> i32 {
-    let ctx = &mut *(lparam as *mut EnumContext);
-
-    if !is_eligible_window(hwnd, ctx.own_pid) {
-        ctx.report.skipped += 1;
-        return 1;
-    }
-
-    let step = if ctx.cascade {
-        (ctx.report.moved as i32) % MAX_CASCADE_STEPS
-    } else {
-        0
-    };
-
-    if center_single_window(hwnd, ctx, step) {
-        ctx.report.moved += 1;
-    } else {
-        ctx.report.skipped += 1;
-    }
-
-    1
-}
-
-fn is_eligible_window(hwnd: HWND, own_pid: u32) -> bool {
-    unsafe {
-        if IsWindowVisible(hwnd) == 0 {
-            return false;
-        }
-
-        if is_maximized_or_minimized(hwnd) {
-            return false;
-        }
-
-        let mut pid: u32 = 0;
-        GetWindowThreadProcessId(hwnd, &mut pid);
-        if pid == own_pid {
-            return false;
-        }
-
-        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
-        if (style & WS_CHILD) != 0 || (style & WS_DISABLED) != 0 {
-            return false;
-        }
-
-        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-        if (ex_style & WS_EX_TOOLWINDOW) != 0 || (ex_style & WS_EX_NOACTIVATE) != 0 {
-            return false;
-        }
-
-        if GetWindow(hwnd, GW_OWNER) != 0 && (ex_style & WS_EX_APPWINDOW) == 0 {
-            return false;
-        }
-
-        if is_window_cloaked(hwnd) {
-            return false;
-        }
-
-        let title_len = GetWindowTextLengthW(hwnd);
-        if title_len <= 0 {
-            return false;
-        }
-
-        let title = get_window_title(hwnd, title_len);
-        if title.is_empty() || title == "Program Manager" {
-            return false;
-        }
-
-        let class_name = get_window_class(hwnd);
-        if is_ignored_class(&class_name) {
-            return false;
-        }
-
-        true
-    }
-}
-
-fn is_maximized_or_minimized(hwnd: HWND) -> bool {
-    unsafe {
-        // Layer 1: Standard Win32 state
-        if IsIconic(hwnd) != 0 || IsZoomed(hwnd) != 0 {
-            return true;
-        }
-
-        // Layer 2: Style bits
-        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
-        if (style & (WS_MINIMIZE | WS_MAXIMIZE)) != 0 {
-            return true;
-        }
-
-        // Layer 3: Window placement
-        let mut wp: WINDOWPLACEMENT = zeroed();
-        wp.length = size_of::<WINDOWPLACEMENT>() as u32;
-        if GetWindowPlacement(hwnd, &mut wp) != 0 {
-            let cmd = wp.show_cmd;
-            if cmd == SW_HIDE
-                || cmd == SW_SHOWMINIMIZED
-                || cmd == SW_SHOWMAXIMIZED
-                || cmd == SW_MINIMIZE
-                || cmd == SW_SHOWMINNOACTIVE
-                || cmd == SW_FORCEMINIMIZE
-            {
-                return true;
-            }
-        }
-
-        // Layer 4: Extended visible frame bounds vs work/monitor rect + offscreen minimized check
-        let mut win_rect: RECT = zeroed();
-        if GetWindowRect(hwnd, &mut win_rect) != 0 {
-            if win_rect.left <= -30000 && win_rect.top <= -30000 {
-                return true;
-            }
-
-            let mut frame_rect = win_rect;
-            let hr = DwmGetWindowAttribute(
-                hwnd,
-                DWMWA_EXTENDED_FRAME_BOUNDS,
-                &mut frame_rect as *mut RECT as *mut c_void,
-                size_of::<RECT>() as u32,
-            );
-            let vis = if hr >= 0 { frame_rect } else { win_rect };
-
-            let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-            if hmon != 0 {
-                let mut mon_info: MONITORINFO = zeroed();
-                mon_info.cb_size = size_of::<MONITORINFO>() as u32;
-                if GetMonitorInfoW(hmon, &mut mon_info) != 0 {
-                    if matches_rect(&vis, &mon_info.rc_work, FULLSCREEN_TOLERANCE_PX)
-                        || matches_rect(&vis, &mon_info.rc_monitor, FULLSCREEN_TOLERANCE_PX)
-                    {
-                        return true;
-                    }
-                }
-            }
-        }
-
-        false
-    }
-}
-
-fn matches_rect(window_rect: &RECT, target: &RECT, tolerance: i32) -> bool {
-    (window_rect.left - target.left).abs() <= tolerance
-        && (window_rect.top - target.top).abs() <= tolerance
-        && (window_rect.right - target.right).abs() <= tolerance
-        && (window_rect.bottom - target.bottom).abs() <= tolerance
-}
-
-fn is_window_cloaked(hwnd: HWND) -> bool {
-    unsafe {
-        let mut cloaked: u32 = 0;
-        let hr = DwmGetWindowAttribute(
-            hwnd,
-            DWMWA_CLOAKED,
-            &mut cloaked as *mut u32 as *mut c_void,
-            size_of::<u32>() as u32,
-        );
-        hr >= 0 && cloaked != 0
-    }
-}
-
-fn get_window_title(hwnd: HWND, expected_len: i32) -> String {
-    let mut buf = vec![0u16; (expected_len as usize) + 2];
-    let copied = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
-    if copied <= 0 {
-        return String::new();
-    }
-    String::from_utf16_lossy(&buf[..copied as usize])
-}
-
-fn get_window_class(hwnd: HWND) -> String {
-    let mut buf = [0u16; 256];
-    let copied = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
-    if copied <= 0 {
-        return String::new();
-    }
-    String::from_utf16_lossy(&buf[..copied as usize])
-}
-
-fn is_ignored_class(class_name: &str) -> bool {
-    matches!(
-        class_name,
-        "Progman"
-            | "WorkerW"
-            | "Shell_TrayWnd"
-            | "Shell_SecondaryTrayWnd"
-            | "DV2ControlHost"
-            | "SysShadow"
-            | "Windows.UI.Core.CoreWindow"
-            | "NotifyIconOverflowWindow"
-            | "TaskListThumbnailWnd"
-    )
 }
 
 fn invisible_border_padding(hwnd: HWND) -> (i32, i32, i32, i32) {
@@ -399,53 +173,116 @@ fn invisible_border_padding(hwnd: HWND) -> (i32, i32, i32, i32) {
     }
 }
 
-fn center_single_window(hwnd: HWND, ctx: &EnumContext, cascade_step: i32) -> bool {
+fn visible_window_size(hwnd: HWND) -> Option<(i32, i32)> {
     unsafe {
-        if IsWindowVisible(hwnd) == 0 || is_maximized_or_minimized(hwnd) {
-            return false;
-        }
-
-        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
-        let is_resizable = (style & WS_THICKFRAME) != 0;
-
-        let work = ctx.work_area;
-        let work_w = work.right - work.left;
-        let work_h = work.bottom - work.top;
-
-        let (visible_w, visible_h) = if is_resizable {
-            (ctx.target_w, ctx.target_h)
-        } else {
-            let mut cur: RECT = zeroed();
-            if GetWindowRect(hwnd, &mut cur) == 0 {
-                return false;
+        let mut frame_rect: RECT = zeroed();
+        let hr = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut frame_rect as *mut RECT as *mut c_void,
+            size_of::<RECT>() as u32,
+        );
+        if hr >= 0 {
+            let w = frame_rect.right - frame_rect.left;
+            let h = frame_rect.bottom - frame_rect.top;
+            if w > 0 && h > 0 {
+                return Some((w, h));
             }
-            let cur_w = (cur.right - cur.left).clamp(200, work_w);
-            let cur_h = (cur.bottom - cur.top).clamp(150, work_h);
-            (cur_w, cur_h)
+        }
+        let mut win_rect: RECT = zeroed();
+        if GetWindowRect(hwnd, &mut win_rect) != 0 {
+            let w = win_rect.right - win_rect.left;
+            let h = win_rect.bottom - win_rect.top;
+            if w > 0 && h > 0 {
+                return Some((w, h));
+            }
+        }
+        None
+    }
+}
+
+/// Centers and resizes ONLY the active user window on its current monitor.
+/// If the active window is maximized, cleanly restores it first so the resize takes effect.
+pub(crate) fn center_active_window(
+    preferred_hwnd: HWND,
+    ratio_percent: u32,
+    panel_hwnd: HWND,
+    osd_hwnd: HWND,
+) -> CenterOutcome {
+    let Some((hwnd, title)) = resolve_active_window(preferred_hwnd, panel_hwnd, osd_hwnd) else {
+        return CenterOutcome::NoActiveWindow;
+    };
+
+    let Some(work) = target_monitor_work_area(hwnd) else {
+        return CenterOutcome::NoActiveWindow;
+    };
+    let work_w = work.right - work.left;
+    let work_h = work.bottom - work.top;
+    if work_w <= 0 || work_h <= 0 {
+        return CenterOutcome::NoActiveWindow;
+    }
+
+    let was_maximized = is_maximized_window(hwnd);
+    if was_maximized {
+        unsafe {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+        if is_maximized_window(hwnd) {
+            return CenterOutcome::BlockedAdmin { title };
+        }
+    }
+
+    let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) as u32 };
+    let is_resizable = (style & WS_THICKFRAME) != 0 || was_maximized;
+    let ratio = (ratio_percent.clamp(40, 95) as f64) / 100.0;
+
+    let (visible_w, visible_h) = if is_resizable {
+        let tw = ((work_w as f64) * ratio).round() as i32;
+        let th = ((work_h as f64) * ratio).round() as i32;
+        (
+            tw.clamp(MIN_RESIZED_W.min(work_w), work_w),
+            th.clamp(MIN_RESIZED_H.min(work_h), work_h),
+        )
+    } else {
+        let Some((cw, ch)) = visible_window_size(hwnd) else {
+            return CenterOutcome::NoActiveWindow;
         };
+        (cw.clamp(200.min(work_w), work_w), ch.clamp(150.min(work_h), work_h))
+    };
 
-        let (pad_l, pad_t, pad_r, pad_b) = invisible_border_padding(hwnd);
-        let offset = cascade_step * CASCADE_STEP_PX;
+    let vis_x = work.left + (work_w - visible_w) / 2;
+    let vis_y = work.top + (work_h - visible_h) / 2;
 
-        let vis_x = (work.left + (work_w - visible_w) / 2 + offset)
-            .clamp(work.left, (work.right - visible_w).max(work.left));
-        let vis_y = (work.top + (work_h - visible_h) / 2 + offset)
-            .clamp(work.top, (work.bottom - visible_h).max(work.top));
+    let pad1 = invisible_border_padding(hwnd);
+    let x1 = vis_x - pad1.0;
+    let y1 = vis_y - pad1.1;
+    let w1 = visible_w + pad1.0 + pad1.2;
+    let h1 = visible_h + pad1.1 + pad1.3;
 
-        let x = vis_x - pad_l;
-        let y = vis_y - pad_t;
-        let w = visible_w + pad_l + pad_r;
-        let h = visible_h + pad_t + pad_b;
+    let flags = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED;
+    let ok = unsafe { SetWindowPos(hwnd, 0, x1, y1, w1, h1, flags) != 0 };
+    if !ok {
+        return CenterOutcome::BlockedAdmin { title };
+    }
 
-        let prev_mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
-
-        let ok = SetWindowPos(hwnd, 0, x, y, w, h, flags) != 0;
-        if ok && prev_mon != 0 && prev_mon != ctx.primary_monitor {
-            if !is_maximized_or_minimized(hwnd) {
-                let _ = SetWindowPos(hwnd, 0, x, y, w, h, flags);
-            }
+    // Second pass after exiting Maximize so settled DWM borders sit dead-center
+    let pad2 = invisible_border_padding(hwnd);
+    if pad2 != pad1 {
+        let x2 = vis_x - pad2.0;
+        let y2 = vis_y - pad2.1;
+        let w2 = visible_w + pad2.0 + pad2.2;
+        let h2 = visible_h + pad2.1 + pad2.3;
+        unsafe {
+            let _ = SetWindowPos(hwnd, 0, x2, y2, w2, h2, SWP_NOZORDER | SWP_NOOWNERZORDER);
         }
-        ok
+    }
+
+    force_activate_window(hwnd);
+    LAST_ACTIVE_HWND.store(hwnd, Ordering::SeqCst);
+
+    CenterOutcome::Centered {
+        hwnd,
+        title,
+        resized: is_resizable,
     }
 }

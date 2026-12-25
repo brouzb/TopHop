@@ -9,14 +9,12 @@ pub const DEFAULT_RATIO_PERCENT: u32 = 75;
 #[derive(Debug, Clone, Copy)]
 pub struct AppConfig {
     pub ratio_percent: u32,
-    pub cascade: bool,
 }
 
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
             ratio_percent: DEFAULT_RATIO_PERCENT,
-            cascade: false,
         }
     }
 }
@@ -44,16 +42,10 @@ impl AppConfig {
                 continue;
             }
             if let Some((key, val)) = line.split_once('=') {
-                match key.trim() {
-                    "ratio_percent" => {
-                        if let Ok(parsed) = val.trim().parse::<u32>() {
-                            cfg.ratio_percent = parsed.clamp(MIN_RATIO_PERCENT, MAX_RATIO_PERCENT);
-                        }
+                if key.trim() == "ratio_percent" {
+                    if let Ok(parsed) = val.trim().parse::<u32>() {
+                        cfg.ratio_percent = parsed.clamp(MIN_RATIO_PERCENT, MAX_RATIO_PERCENT);
                     }
-                    "cascade" => {
-                        cfg.cascade = matches!(val.trim(), "1" | "true" | "yes");
-                    }
-                    _ => {}
                 }
             }
         }
@@ -69,8 +61,6 @@ impl AppConfig {
             fs::create_dir_all(parent)?;
         }
         let ratio = self.ratio_percent.clamp(MIN_RATIO_PERCENT, MAX_RATIO_PERCENT);
-        let cascade = if self.cascade { "true" } else { "false" };
-        let body = format!("ratio_percent={ratio}\ncascade={cascade}\n");
-        fs::write(path, body)
+        fs::write(path, format!("ratio_percent={ratio}\n"))
     }
 }

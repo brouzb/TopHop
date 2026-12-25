@@ -11,6 +11,7 @@ pub(crate) type HCURSOR = isize;
 pub(crate) type HBRUSH = isize;
 pub(crate) type HMENU = isize;
 pub(crate) type HHOOK = isize;
+pub(crate) type HWINEVENTHOOK = isize;
 pub(crate) type HDC = isize;
 pub(crate) type HBITMAP = isize;
 pub(crate) type HGDIOBJ = isize;
@@ -18,6 +19,8 @@ pub(crate) type HMONITOR = isize;
 pub(crate) type HKEY = isize;
 pub(crate) type WNDPROC = Option<unsafe extern "system" fn(HWND, u32, usize, isize) -> isize>;
 pub(crate) type HOOKPROC = Option<unsafe extern "system" fn(i32, usize, isize) -> isize>;
+pub(crate) type WNDENUMPROC = Option<unsafe extern "system" fn(HWND, isize) -> i32>;
+pub(crate) type WINEVENTPROC = Option<unsafe extern "system" fn(HWINEVENTHOOK, u32, HWND, i32, i32, u32, u32)>;
 
 pub(crate) const MUTEX_NAME: &str = "TopHop_SingleInstance_7E4A2D19";
 pub(crate) const PANEL_CLASS: &str = "TopHopPanelClass_v2";
@@ -31,31 +34,55 @@ pub(crate) const CS_HREDRAW: u32 = 0x0002;
 pub(crate) const CS_VREDRAW: u32 = 0x0001;
 
 pub(crate) const WS_POPUP: u32 = 0x8000_0000;
+pub(crate) const WS_CHILD: u32 = 0x4000_0000;
+pub(crate) const WS_MINIMIZE: u32 = 0x2000_0000;
+pub(crate) const WS_DISABLED: u32 = 0x0800_0000;
+pub(crate) const WS_MAXIMIZE: u32 = 0x0100_0000;
+pub(crate) const WS_THICKFRAME: u32 = 0x0004_0000;
+
 pub(crate) const WS_EX_TOPMOST: u32 = 0x0000_0008;
 pub(crate) const WS_EX_TRANSPARENT: u32 = 0x0000_0020;
 pub(crate) const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+pub(crate) const WS_EX_APPWINDOW: u32 = 0x0004_0000;
 pub(crate) const WS_EX_LAYERED: u32 = 0x0008_0000;
 pub(crate) const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 
+pub(crate) const GWL_STYLE: i32 = -16;
 pub(crate) const GWL_EXSTYLE: i32 = -20;
+pub(crate) const GW_OWNER: u32 = 4;
 pub(crate) const HWND_TOPMOST: HWND = -1;
 pub(crate) const HWND_NOTOPMOST: HWND = -2;
 
 pub(crate) const SW_HIDE: i32 = 0;
+pub(crate) const SW_SHOWNORMAL: i32 = 1;
+pub(crate) const SW_SHOWMINIMIZED: u32 = 2;
 pub(crate) const SW_SHOWMAXIMIZED: i32 = 3;
 pub(crate) const SW_SHOWNOACTIVATE: i32 = 4;
 pub(crate) const SW_SHOW: i32 = 5;
+pub(crate) const SW_MINIMIZE: u32 = 6;
+pub(crate) const SW_SHOWMINNOACTIVE: u32 = 7;
 pub(crate) const SW_RESTORE: i32 = 9;
+pub(crate) const SW_FORCEMINIMIZE: u32 = 11;
 
 pub(crate) const SWP_NOSIZE: u32 = 0x0001;
 pub(crate) const SWP_NOMOVE: u32 = 0x0002;
 pub(crate) const SWP_NOZORDER: u32 = 0x0004;
 pub(crate) const SWP_NOACTIVATE: u32 = 0x0010;
+pub(crate) const SWP_FRAMECHANGED: u32 = 0x0020;
+pub(crate) const SWP_NOOWNERZORDER: u32 = 0x0200;
 pub(crate) const SWP_TOPMOST_FLAGS: u32 = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
 
 pub(crate) const GA_ROOT: u32 = 2;
 pub(crate) const WPF_RESTORETOMAXIMIZED: u32 = 0x0002;
+pub(crate) const MONITOR_DEFAULTTOPRIMARY: u32 = 1;
 pub(crate) const MONITOR_DEFAULTTONEAREST: u32 = 2;
+
+pub(crate) const DWMWA_EXTENDED_FRAME_BOUNDS: u32 = 9;
+pub(crate) const DWMWA_CLOAKED: u32 = 14;
+
+pub(crate) const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
+pub(crate) const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
+pub(crate) const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
 
 pub(crate) const WH_KEYBOARD_LL: i32 = 13;
 pub(crate) const LLKHF_EXTENDED: u32 = 0x0000_0001;
@@ -330,9 +357,20 @@ extern "system" {
     pub(crate) fn CloseHandle(handle: isize) -> i32;
     pub(crate) fn GetLastError() -> u32;
     pub(crate) fn GetCurrentThreadId() -> u32;
+    pub(crate) fn GetCurrentProcessId() -> u32;
     pub(crate) fn GetTickCount64() -> u64;
     pub(crate) fn GlobalLock(hmem: isize) -> *const c_void;
     pub(crate) fn GlobalUnlock(hmem: isize) -> i32;
+}
+
+#[link(name = "dwmapi")]
+extern "system" {
+    pub(crate) fn DwmGetWindowAttribute(
+        hwnd: HWND,
+        dw_attribute: u32,
+        pv_attribute: *mut c_void,
+        cb_attribute: u32,
+    ) -> i32;
 }
 
 #[link(name = "user32")]
@@ -362,17 +400,22 @@ extern "system" {
     pub(crate) fn FindWindowW(class_name: *const u16, window_name: *const u16) -> HWND;
     pub(crate) fn AllowSetForegroundWindow(dw_process_id: u32) -> i32;
     pub(crate) fn RegisterWindowMessageW(msg: *const u16) -> u32;
+    pub(crate) fn EnumWindows(lp_enum_func: WNDENUMPROC, lparam: isize) -> i32;
     pub(crate) fn ShowWindow(hwnd: HWND, cmd: i32) -> i32;
     pub(crate) fn IsWindowVisible(hwnd: HWND) -> i32;
     pub(crate) fn IsWindow(hwnd: HWND) -> i32;
     pub(crate) fn IsIconic(hwnd: HWND) -> i32;
+    pub(crate) fn IsZoomed(hwnd: HWND) -> i32;
     pub(crate) fn GetForegroundWindow() -> HWND;
     pub(crate) fn SetForegroundWindow(hwnd: HWND) -> i32;
     pub(crate) fn SetFocus(hwnd: HWND) -> HWND;
     pub(crate) fn BringWindowToTop(hwnd: HWND) -> i32;
     pub(crate) fn GetAncestor(hwnd: HWND, flags: u32) -> HWND;
+    pub(crate) fn GetWindow(hwnd: HWND, cmd: u32) -> HWND;
+    pub(crate) fn GetWindowTextLengthW(hwnd: HWND) -> i32;
     pub(crate) fn GetWindowTextW(hwnd: HWND, buf: *mut u16, max: i32) -> i32;
     pub(crate) fn GetClassNameW(hwnd: HWND, buf: *mut u16, max: i32) -> i32;
+    pub(crate) fn GetWindowLongW(hwnd: HWND, index: i32) -> i32;
     pub(crate) fn GetWindowLongPtrW(hwnd: HWND, index: i32) -> isize;
     pub(crate) fn SetWindowPos(hwnd: HWND, insert_after: HWND, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
     pub(crate) fn GetWindowRect(hwnd: HWND, rect: *mut RECT) -> i32;
@@ -384,6 +427,16 @@ extern "system" {
     pub(crate) fn SetWindowsHookExW(id_hook: i32, lpfn: HOOKPROC, hmod: HINSTANCE, thread_id: u32) -> HHOOK;
     pub(crate) fn UnhookWindowsHookEx(hhk: HHOOK) -> i32;
     pub(crate) fn CallNextHookEx(hhk: HHOOK, code: i32, wparam: usize, lparam: isize) -> isize;
+    pub(crate) fn SetWinEventHook(
+        event_min: u32,
+        event_max: u32,
+        hmod_win_event_proc: HINSTANCE,
+        lpfn_win_event_proc: WINEVENTPROC,
+        id_process: u32,
+        id_thread: u32,
+        dw_flags: u32,
+    ) -> HWINEVENTHOOK;
+    pub(crate) fn UnhookWinEvent(h_win_event_hook: HWINEVENTHOOK) -> i32;
     pub(crate) fn GetCursorPos(pt: *mut POINT) -> i32;
     pub(crate) fn LoadCursorW(instance: HINSTANCE, name: *const u16) -> HCURSOR;
     pub(crate) fn SetCursor(cursor: HCURSOR) -> HCURSOR;
@@ -695,6 +748,100 @@ pub(crate) fn is_window_topmost(hwnd: HWND) -> bool {
     }
 }
 
+pub(crate) fn is_window_cloaked(hwnd: HWND) -> bool {
+    unsafe {
+        let mut cloaked: u32 = 0;
+        let hr = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            &mut cloaked as *mut u32 as *mut c_void,
+            size_of::<u32>() as u32,
+        );
+        hr >= 0 && cloaked != 0
+    }
+}
+
+pub(crate) fn is_shell_or_ignored_class(cls: &str) -> bool {
+    matches!(
+        cls,
+        "Progman"
+            | "WorkerW"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "DV2ControlHost"
+            | "SysShadow"
+            | "Windows.UI.Core.CoreWindow"
+            | "NotifyIconOverflowWindow"
+            | "TaskListThumbnailWnd"
+            | "TopLevelWindowForOverflowXamlIsland"
+            | "Xaml_WindowedPopupClass"
+            | "ForegroundStaging"
+            | "MultitaskingViewFrame"
+            | "ApplicationManager_DesktopShellWindow"
+    )
+}
+
+pub(crate) fn is_valid_user_window(hwnd: HWND, panel_hwnd: HWND, osd_hwnd: HWND) -> bool {
+    unsafe {
+        if hwnd == 0 || IsWindow(hwnd) == 0 || IsWindowVisible(hwnd) == 0 {
+            return false;
+        }
+        if (panel_hwnd != 0 && hwnd == panel_hwnd) || (osd_hwnd != 0 && hwnd == osd_hwnd) {
+            return false;
+        }
+
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == GetCurrentProcessId() {
+            return false;
+        }
+
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        if (style & WS_CHILD) != 0 || (style & WS_DISABLED) != 0 {
+            return false;
+        }
+
+        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        if (ex_style & WS_EX_TOOLWINDOW) != 0 || (ex_style & WS_EX_NOACTIVATE) != 0 {
+            return false;
+        }
+
+        if GetWindow(hwnd, GW_OWNER) != 0 && (ex_style & WS_EX_APPWINDOW) == 0 {
+            return false;
+        }
+
+        if is_window_cloaked(hwnd) {
+            return false;
+        }
+
+        let title_len = GetWindowTextLengthW(hwnd);
+        if title_len <= 0 {
+            return false;
+        }
+
+        let mut tbuf = [0u16; 64];
+        let copied = GetWindowTextW(hwnd, tbuf.as_mut_ptr(), tbuf.len() as i32);
+        if copied <= 0 {
+            return false;
+        }
+        let title_probe = String::from_utf16_lossy(&tbuf[..copied as usize]);
+        if title_probe.trim().is_empty() || title_probe == "Program Manager" {
+            return false;
+        }
+
+        let mut cbuf = [0u16; 128];
+        let clen = GetClassNameW(hwnd, cbuf.as_mut_ptr(), cbuf.len() as i32);
+        if clen > 0 {
+            let cls = String::from_utf16_lossy(&cbuf[..clen as usize]);
+            if is_shell_or_ignored_class(&cls) {
+                return false;
+            }
+        }
+
+        true
+    }
+}
+
 pub(crate) fn get_valid_active_window(panel_hwnd: HWND, osd_hwnd: HWND) -> HWND {
     unsafe {
         let mut fg = GetForegroundWindow();
@@ -712,16 +859,7 @@ pub(crate) fn get_valid_active_window(panel_hwnd: HWND, osd_hwnd: HWND) -> HWND 
         let len = GetClassNameW(fg, buf.as_mut_ptr(), buf.len() as i32);
         if len > 0 {
             let cls = String::from_utf16_lossy(&buf[..len as usize]);
-            if matches!(
-                cls.as_str(),
-                "Progman"
-                    | "WorkerW"
-                    | "Shell_TrayWnd"
-                    | "Shell_SecondaryTrayWnd"
-                    | "Windows.UI.Core.CoreWindow"
-                    | "NotifyIconOverflowWindow"
-                    | "TaskListThumbnailWnd"
-            ) {
+            if is_shell_or_ignored_class(&cls) {
                 return 0;
             }
         }

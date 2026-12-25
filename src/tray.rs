@@ -7,14 +7,16 @@ use crate::win32::*;
 
 const CMD_TOGGLE_PANEL: u32 = 1001;
 const CMD_CENTER_NOW: u32 = 1002;
-const CMD_CASCADE_TOGGLE: u32 = 1003;
-const CMD_UNPIN_TOPMOST: u32 = 1004;
+const CMD_UNPIN_TOPMOST_ALL: u32 = 1004;
 const CMD_CLEAR_LIST: u32 = 1005;
 const CMD_TOGGLE_STARTUP: u32 = 1006;
 const CMD_EXIT: u32 = 1007;
 const CMD_AWAKE_PROMPT: u32 = 1008;
 const CMD_AWAKE_STOP: u32 = 1009;
 const CMD_AWAKE_DISPLAY: u32 = 1010;
+
+const CMD_UNPIN_SINGLE_BASE: u32 = 4000;
+const MAX_MENU_TOPMOST_ITEMS: usize = 30;
 
 const RATIO_PRESETS: &[(u32, u32)] = &[
     (2001, 60),
@@ -31,18 +33,22 @@ pub(crate) enum TrayMenuSelection {
     PromptAwake,
     StopAwake,
     ToggleAwakeDisplay,
-    CenterNow(bool),
+    CenterActive(bool),
     SetCenterRatio(u32),
-    ToggleCascade,
+    UnpinSingleTopMost(HWND),
     UnpinAllTopMost,
     ClearList,
     ToggleStartup(bool),
     Exit,
 }
 
+fn escape_menu_text(raw: &str) -> String {
+    raw.replace('&', "&&")
+}
+
 pub(crate) fn build_tray_tooltip(snap: &AwakeUiSnapshot) -> String {
     match snap.mode {
-        AwakeMode::Off => "TopHop — Switch, float on top & tidy windows".to_string(),
+        AwakeMode::Off => "TopHop — Switch, float on top & center active window".to_string(),
         AwakeMode::System => format!("TopHop — System Awake ({} left)", format_hms(snap.remaining_secs)),
         AwakeMode::Display => format!("TopHop — Display & Lock Awake ({} left)", format_hms(snap.remaining_secs)),
     }
@@ -131,14 +137,16 @@ pub(crate) fn remove_tray_icon(hwnd: HWND) {
 }
 
 pub(crate) fn popup_tray_menu(hwnd: HWND) -> TrayMenuSelection {
-    let (visible, top_count, pin_count, cfg, awake) = APP.with(|a| {
+    let (visible, top_entries, pin_count, cfg, awake, active_hwnd, active_title) = APP.with(|a| {
         let s = a.borrow();
         (
             unsafe { IsWindowVisible(hwnd) != 0 },
-            s.topmost_windows.len(),
+            s.topmost_windows.clone(),
             s.windows.len(),
             s.config,
             s.awake.ui_snapshot(),
+            s.active_target_hwnd,
+            s.active_target_title.clone(),
         )
     });
     let startup_on = is_startup_enabled();
@@ -153,6 +161,7 @@ pub(crate) fn popup_tray_menu(hwnd: HWND) -> TrayMenuSelection {
 
         AppendMenuW(hmenu, MF_SEPARATOR, 0, null());
 
+        // Custom Decimal-Hours Keep Awake
         if awake.mode != AwakeMode::Off {
             let stop_txt = format!("Stop Keep Awake ({} left)", format_hms(awake.remaining_secs));
             AppendMenuW(hmenu, MF_STRING, CMD_AWAKE_STOP as usize, to_wide(&stop_txt).as_ptr());
@@ -170,8 +179,19 @@ pub(crate) fn popup_tray_menu(hwnd: HWND) -> TrayMenuSelection {
 
         AppendMenuW(hmenu, MF_SEPARATOR, 0, null());
 
-        let center_txt = format!("Center Open Windows ({}%)", cfg.ratio_percent);
-        AppendMenuW(hmenu, MF_STRING, CMD_CENTER_NOW as usize, to_wide(&center_txt).as_ptr());
+        // Center Active Window section (single active window, including maximized)
+        let (center_txt, center_flags) = if active_hwnd != 0 && !active_title.is_empty() {
+            (
+                format!("Center \"{}\" ({}%)", escape_menu_text(&active_title), cfg.ratio_percent),
+                MF_STRING,
+            )
+        } else {
+            (
+                format!("Center Active Window ({}%)", cfg.ratio_percent),
+                MF_STRING | MF_GRAYED,
+            )
+        };
+        AppendMenuW(hmenu, center_flags, CMD_CENTER_NOW as usize, to_wide(&center_txt).as_ptr());
 
         let size_menu = CreatePopupMenu();
         for &(cmd_id, pct) in RATIO_PRESETS {
@@ -182,24 +202,33 @@ pub(crate) fn popup_tray_menu(hwnd: HWND) -> TrayMenuSelection {
             };
             AppendMenuW(size_menu, flags, cmd_id as usize, to_wide(&format!("{pct}%")).as_ptr());
         }
-        let size_label = format!("Center Window Size ({}%)", cfg.ratio_percent);
+        let size_label = format!("Center Size ({}%)", cfg.ratio_percent);
         AppendMenuW(hmenu, MF_POPUP, size_menu as usize, to_wide(&size_label).as_ptr());
-
-        let cas_flags = if cfg.cascade { MF_STRING | MF_CHECKED } else { MF_STRING };
-        AppendMenuW(hmenu, cas_flags, CMD_CASCADE_TOGGLE as usize, to_wide("Cascade Centered Windows").as_ptr());
 
         AppendMenuW(hmenu, MF_SEPARATOR, 0, null());
 
-        let top_txt = if top_count > 0 {
-            format!("Unpin All Always-on-Top ({top_count})")
+        // Always-on-Top Pinned Windows submenu with per-window unpin
+        let mut mapped_top: Vec<(u32, HWND)> = Vec::new();
+        if top_entries.is_empty() {
+            AppendMenuW(hmenu, MF_STRING | MF_GRAYED, 0, to_wide("Always on Top (none)").as_ptr());
         } else {
-            "Unpin All Always-on-Top".to_string()
-        };
-        let top_flags = if top_count > 0 { MF_STRING } else { MF_STRING | MF_GRAYED };
-        AppendMenuW(hmenu, top_flags, CMD_UNPIN_TOPMOST as usize, to_wide(&top_txt).as_ptr());
+            let top_menu = CreatePopupMenu();
+            for (idx, entry) in top_entries.iter().take(MAX_MENU_TOPMOST_ITEMS).enumerate() {
+                let cmd_id = CMD_UNPIN_SINGLE_BASE + (idx as u32);
+                mapped_top.push((cmd_id, entry.hwnd));
+                let item_txt = format!("✕  Unpin \"{}\"", escape_menu_text(&entry.title));
+                AppendMenuW(top_menu, MF_STRING, cmd_id as usize, to_wide(&item_txt).as_ptr());
+            }
+            AppendMenuW(top_menu, MF_SEPARATOR, 0, null());
+            let all_txt = format!("Unpin All ({})", top_entries.len());
+            AppendMenuW(top_menu, MF_STRING, CMD_UNPIN_TOPMOST_ALL as usize, to_wide(&all_txt).as_ptr());
+
+            let top_hdr = format!("Always on Top ({})", top_entries.len());
+            AppendMenuW(hmenu, MF_POPUP, top_menu as usize, to_wide(&top_hdr).as_ptr());
+        }
 
         let clear_flags = if pin_count > 0 { MF_STRING } else { MF_STRING | MF_GRAYED };
-        AppendMenuW(hmenu, clear_flags, CMD_CLEAR_LIST as usize, to_wide("Clear Pinned List").as_ptr());
+        AppendMenuW(hmenu, clear_flags, CMD_CLEAR_LIST as usize, to_wide("Clear Switch List").as_ptr());
 
         AppendMenuW(hmenu, MF_SEPARATOR, 0, null());
 
@@ -221,14 +250,15 @@ pub(crate) fn popup_tray_menu(hwnd: HWND) -> TrayMenuSelection {
             CMD_AWAKE_PROMPT => TrayMenuSelection::PromptAwake,
             CMD_AWAKE_STOP => TrayMenuSelection::StopAwake,
             CMD_AWAKE_DISPLAY => TrayMenuSelection::ToggleAwakeDisplay,
-            CMD_CENTER_NOW => TrayMenuSelection::CenterNow(visible),
-            CMD_CASCADE_TOGGLE => TrayMenuSelection::ToggleCascade,
-            CMD_UNPIN_TOPMOST => TrayMenuSelection::UnpinAllTopMost,
+            CMD_CENTER_NOW => TrayMenuSelection::CenterActive(visible),
+            CMD_UNPIN_TOPMOST_ALL => TrayMenuSelection::UnpinAllTopMost,
             CMD_CLEAR_LIST => TrayMenuSelection::ClearList,
             CMD_TOGGLE_STARTUP => TrayMenuSelection::ToggleStartup(startup_on),
             CMD_EXIT => TrayMenuSelection::Exit,
             other => {
-                if let Some(&(_, pct)) = RATIO_PRESETS.iter().find(|&&(id, _)| id == other) {
+                if let Some(&(_, target_hwnd)) = mapped_top.iter().find(|&&(id, _)| id == other) {
+                    TrayMenuSelection::UnpinSingleTopMost(target_hwnd)
+                } else if let Some(&(_, pct)) = RATIO_PRESETS.iter().find(|&&(id, _)| id == other) {
                     TrayMenuSelection::SetCenterRatio(pct)
                 } else {
                     TrayMenuSelection::None

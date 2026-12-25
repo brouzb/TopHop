@@ -6,11 +6,27 @@ use crate::gfx::*;
 use crate::state::*;
 use crate::win32::*;
 
-pub(crate) fn calc_panel_logical_size(pinned_count: usize, topmost_count: usize, awake: &AwakeUiSnapshot) -> (f32, f32) {
+const MAX_VISIBLE_TOPMOST: usize = 5;
+
+fn topmost_section_logical_height(topmost_count: usize) -> f32 {
+    if topmost_count == 0 {
+        return 0.0;
+    }
+    let vis = topmost_count.min(MAX_VISIBLE_TOPMOST) as f32;
+    let overflow = if topmost_count > MAX_VISIBLE_TOPMOST { 16.0 } else { 0.0 };
+    // Card height (35 + vis * 31 + overflow) + 10px gap below card
+    35.0 + vis * 31.0 + overflow + 10.0
+}
+
+pub(crate) fn calc_panel_logical_size(
+    pinned_count: usize,
+    topmost_count: usize,
+    awake: &AwakeUiSnapshot,
+) -> (f32, f32) {
     let w = 392.0;
-    let banner_h = if topmost_count > 0 { 44.0 } else { 0.0 };
+    let top_h = topmost_section_logical_height(topmost_count);
     let list_h = if pinned_count == 0 {
-        66.0
+        62.0
     } else {
         (pinned_count as f32) * 40.0 + 6.0
     };
@@ -21,7 +37,9 @@ pub(crate) fn calc_panel_logical_size(pinned_count: usize, topmost_count: usize,
     } else {
         56.0
     };
-    let h = 368.0 + banner_h + list_h + awake_h;
+    // Fixed layout sum: margins(24) + top_pad(14) + header(48) + shortcuts(108)
+    // + switch_hdr(22) + awake_gap(10) + center_card(90) + footer(38) + bottom_pad(14) = 368
+    let h = 368.0 + top_h + list_h + awake_h;
     (w, h)
 }
 
@@ -50,11 +68,13 @@ pub(crate) fn render_panel(reposition_to_tray: bool) {
         return;
     }
 
-    let (windows, topmost_count, hovered_idx, cfg, awake) = APP.with(|a| {
+    let (windows, topmost_list, active_hwnd, active_title, hovered_idx, cfg, awake) = APP.with(|a| {
         let s = a.borrow();
         (
             s.windows.clone(),
-            s.topmost_windows.len(),
+            s.topmost_windows.clone(),
+            s.active_target_hwnd,
+            s.active_target_title.clone(),
             s.hovered_idx,
             s.config,
             s.awake.ui_snapshot(),
@@ -63,7 +83,7 @@ pub(crate) fn render_panel(reposition_to_tray: bool) {
     let startup_on = is_startup_enabled();
 
     let scale = get_dpi_scale_for_hwnd(hwnd);
-    let (lw, lh) = calc_panel_logical_size(windows.len(), topmost_count, &awake);
+    let (lw, lh) = calc_panel_logical_size(windows.len(), topmost_list.len(), &awake);
     let pw = (lw * scale).ceil() as i32;
     let ph = (lh * scale).ceil() as i32;
 
@@ -96,7 +116,7 @@ pub(crate) fn render_panel(reposition_to_tray: bool) {
         }
     };
 
-    let mut regions: Vec<HitRegion> = Vec::with_capacity(34);
+    let mut regions: Vec<HitRegion> = Vec::with_capacity(42);
     let s = scale;
 
     unsafe {
@@ -186,7 +206,7 @@ pub(crate) fn render_panel(reposition_to_tray: bool) {
                     draw_text(
                         gfx,
                         fam,
-                        "Switch, float on top, keep awake & tidy",
+                        "Switch, float on top, keep awake & center",
                         10.8 * s,
                         false,
                         0xFF8A939E,
@@ -206,41 +226,9 @@ pub(crate) fn render_panel(reposition_to_tray: bool) {
 
                     cy += 48.0 * s;
 
-                    // --- Live Always-on-Top Status Banner ---
-                    if topmost_count > 0 {
-                        let bh = 36.0 * s;
-                        fill_rounded_rect(gfx, ix, cy, iw, bh, 12.0 * s, 0xFF17312E);
-                        stroke_rounded_rect(gfx, ix, cy, iw, bh, 12.0 * s, 0xFF2C5752, 1.0 * s);
-                        fill_ellipse(gfx, ix + 12.0 * s, cy + (bh - 7.5 * s) * 0.5, 7.5 * s, 7.5 * s, 0xFF76D6C8);
-
-                        let label = if topmost_count == 1 {
-                            "1 window floating on top".to_string()
-                        } else {
-                            format!("{topmost_count} windows floating on top")
-                        };
-                        draw_text(
-                            gfx,
-                            fam,
-                            &label,
-                            11.5 * s,
-                            false,
-                            0xFFB8F2E8,
-                            RectF { x: ix + 27.0 * s, y: cy, w: iw - 106.0 * s, h: bh },
-                            ALIGN_NEAR,
-                            ALIGN_CENTER,
-                            true,
-                        );
-
-                        let ub_w = 66.0 * s;
-                        let ub_h = 23.0 * s;
-                        let ub_rect = RectF { x: ix + iw - ub_w - 8.0 * s, y: cy + (bh - ub_h) * 0.5, w: ub_w, h: ub_h };
-                        let ub_idx = regions.len();
-                        let ub_hov = hovered_idx == Some(ub_idx);
-                        fill_rounded_rect(gfx, ub_rect.x, ub_rect.y, ub_rect.w, ub_rect.h, ub_h * 0.5, if ub_hov { 0xFF31635D } else { 0xFF244B46 });
-                        draw_text(gfx, fam, "Unpin all", 10.2 * s, true, 0xFFE6FAF7, ub_rect, ALIGN_CENTER, ALIGN_CENTER, true);
-                        regions.push(HitRegion { rect: ub_rect, action: HitAction::UnpinAllTopMost, cursor: CursorKind::Hand });
-
-                        cy += 44.0 * s;
+                    // --- Live Always-on-Top Pinned Windows Card (per-window unpin ✕) ---
+                    if !topmost_list.is_empty() {
+                        cy = draw_topmost_card(gfx, fam, ix, cy, iw, s, &topmost_list, hovered_idx, &mut regions);
                     }
 
                     // --- Shortcuts 2x2 Compact Card ---
@@ -262,7 +250,7 @@ pub(crate) fn render_panel(reposition_to_tray: bool) {
                     );
 
                     let shortcuts = [
-                        ("Ctrl", "Win", "Pin / Unpin", false),
+                        ("Ctrl", "Win", "Add / Remove", false),
                         ("Alt", "Win", "Hop next", false),
                         ("Win", "~", "Always on top", true),
                         ("Shift", "Win", "Clear list", false),
@@ -313,11 +301,11 @@ pub(crate) fn render_panel(reposition_to_tray: bool) {
 
                     cy += sc_h + 10.0 * s;
 
-                    // --- Pinned Windows Header ---
+                    // --- Quick Switch List Header ---
                     draw_text(
                         gfx,
                         fam,
-                        "PINNED WINDOWS",
+                        "QUICK SWITCH",
                         9.5 * s,
                         true,
                         0xFF8A939E,
@@ -342,19 +330,19 @@ pub(crate) fn render_panel(reposition_to_tray: bool) {
                     );
                     cy += 22.0 * s;
 
-                    // --- Pinned List or Empty State ---
+                    // --- Quick Switch List or Empty State ---
                     if windows.is_empty() {
-                        let eh = 56.0 * s;
+                        let eh = 52.0 * s;
                         fill_rounded_rect(gfx, ix, cy, iw, eh, 13.0 * s, 0xFF191D21);
                         stroke_rounded_rect(gfx, ix, cy, iw, eh, 13.0 * s, 0xFF252B31, 1.0 * s);
                         draw_text(
                             gfx,
                             fam,
-                            "No windows pinned yet",
-                            11.6 * s,
+                            "No windows in switch list",
+                            11.4 * s,
                             true,
                             0xFFC8CFD8,
-                            RectF { x: ix + 10.0 * s, y: cy + 9.0 * s, w: iw - 20.0 * s, h: 17.0 * s },
+                            RectF { x: ix + 10.0 * s, y: cy + 8.0 * s, w: iw - 20.0 * s, h: 16.0 * s },
                             ALIGN_CENTER,
                             ALIGN_CENTER,
                             true,
@@ -362,11 +350,11 @@ pub(crate) fn render_panel(reposition_to_tray: bool) {
                         draw_text(
                             gfx,
                             fam,
-                            "Press Ctrl + Win on any app to pin, or Win + ~ to float on top.",
-                            10.2 * s,
+                            "Press Ctrl + Win on any app to cycle with Alt + Win.",
+                            10.0 * s,
                             false,
                             0xFF7D8691,
-                            RectF { x: ix + 10.0 * s, y: cy + 28.0 * s, w: iw - 20.0 * s, h: 18.0 * s },
+                            RectF { x: ix + 10.0 * s, y: cy + 26.0 * s, w: iw - 20.0 * s, h: 17.0 * s },
                             ALIGN_CENTER,
                             ALIGN_CENTER,
                             true,
@@ -427,8 +415,8 @@ pub(crate) fn render_panel(reposition_to_tray: bool) {
                     // --- Keep Awake Card (Idle / Decimal-Hours Prompt / Active Countdown) ---
                     cy = draw_awake_card(gfx, fam, ix, cy, iw, s, &awake, hovered_idx, &mut regions);
 
-                    // --- Workspace Rescue Card: Center Open Windows ---
-                    cy = draw_center_card(gfx, fam, ix, cy, iw, s, cfg, hovered_idx, &mut regions);
+                    // --- Center Active Window Card ---
+                    cy = draw_center_card(gfx, fam, ix, cy, iw, s, cfg, active_hwnd, &active_title, hovered_idx, &mut regions);
 
                     // --- Footer Divider & Controls ---
                     draw_line(gfx, ix, cy, ix + iw, cy, 0xFF252B31, 1.0 * s);
@@ -521,6 +509,171 @@ pub(crate) fn render_panel(reposition_to_tray: bool) {
     }
 
     APP.with(|a| a.borrow_mut().hit_regions = regions);
+}
+
+fn draw_topmost_card(
+    gfx: *mut c_void,
+    fam: *mut c_void,
+    ix: f32,
+    cy: f32,
+    iw: f32,
+    s: f32,
+    topmost_list: &[TopMostEntry],
+    hovered_idx: Option<usize>,
+    regions: &mut Vec<HitRegion>,
+) -> f32 {
+    let total = topmost_list.len();
+    let vis = total.min(MAX_VISIBLE_TOPMOST);
+    let has_overflow = total > MAX_VISIBLE_TOPMOST;
+    let card_h = (35.0 + (vis as f32) * 31.0 + if has_overflow { 16.0 } else { 0.0 }) * s;
+
+    fill_rounded_rect(gfx, ix, cy, iw, card_h, 15.0 * s, 0xFF152524);
+    stroke_rounded_rect(gfx, ix, cy, iw, card_h, 15.0 * s, 0xFF284F4A, 1.0 * s);
+
+    // Header row inside Always on Top card
+    let hdr_y = cy + 7.5 * s;
+    let hdr_h = 18.0 * s;
+    fill_ellipse(gfx, ix + 12.0 * s, hdr_y + (hdr_h - 7.0 * s) * 0.5, 7.0 * s, 7.0 * s, 0xFF76D6C8);
+    draw_text(
+        gfx,
+        fam,
+        "ALWAYS ON TOP",
+        9.4 * s,
+        true,
+        0xFF76D6C8,
+        RectF { x: ix + 24.0 * s, y: hdr_y, w: 94.0 * s, h: hdr_h },
+        ALIGN_NEAR,
+        ALIGN_CENTER,
+        true,
+    );
+
+    let badge_x = ix + 114.0 * s;
+    let badge_w = 22.0 * s;
+    fill_rounded_rect(gfx, badge_x, hdr_y + 1.5 * s, badge_w, 15.0 * s, 7.5 * s, 0xFF203D3A);
+    draw_text(
+        gfx,
+        fam,
+        &total.to_string(),
+        9.4 * s,
+        true,
+        0xFFB8F2E8,
+        RectF { x: badge_x, y: hdr_y + 1.5 * s, w: badge_w, h: 15.0 * s },
+        ALIGN_CENTER,
+        ALIGN_CENTER,
+        true,
+    );
+
+    if total >= 2 {
+        let ub_w = 62.0 * s;
+        let ub_h = 19.0 * s;
+        let ub_rect = RectF { x: ix + iw - 10.0 * s - ub_w, y: cy + 7.0 * s, w: ub_w, h: ub_h };
+        let ub_idx = regions.len();
+        let ub_hov = hovered_idx == Some(ub_idx);
+        fill_rounded_rect(gfx, ub_rect.x, ub_rect.y, ub_rect.w, ub_rect.h, ub_h * 0.5, if ub_hov { 0xFF2F5E58 } else { 0xFF20423E });
+        draw_text(gfx, fam, "Unpin all", 9.6 * s, true, 0xFFDDFBF6, ub_rect, ALIGN_CENTER, ALIGN_CENTER, true);
+        regions.push(HitRegion { rect: ub_rect, action: HitAction::UnpinAllTopMost, cursor: CursorKind::Hand });
+    } else {
+        draw_text(
+            gfx,
+            fam,
+            "Click ✕ to unpin",
+            9.2 * s,
+            false,
+            0xFF6B9C95,
+            RectF { x: ix + iw - 96.0 * s, y: hdr_y, w: 86.0 * s, h: hdr_h },
+            ALIGN_FAR,
+            ALIGN_CENTER,
+            true,
+        );
+    }
+
+    // Individual pinned window rows with dedicated ✕ unpin button
+    let mut ry = cy + 31.0 * s;
+    let row_h = 27.0 * s;
+    let row_x = ix + 10.0 * s;
+    let row_w = iw - 20.0 * s;
+
+    for entry in topmost_list.iter().take(MAX_VISIBLE_TOPMOST) {
+        let row_rect = RectF { x: row_x, y: ry, w: row_w, h: row_h };
+        let row_idx = regions.len();
+        let row_hov = hovered_idx == Some(row_idx);
+
+        fill_rounded_rect(gfx, row_rect.x, row_rect.y, row_rect.w, row_rect.h, 8.5 * s, if row_hov { 0xFF223D3A } else { 0xFF1A302E });
+        stroke_rounded_rect(gfx, row_rect.x, row_rect.y, row_rect.w, row_rect.h, 8.5 * s, if row_hov { 0xFF3F736C } else { 0xFF264743 }, 1.0 * s);
+        regions.push(HitRegion { rect: row_rect, action: HitAction::FocusWindow(entry.hwnd), cursor: CursorKind::Hand });
+
+        // Small glowing pin indicator dot
+        fill_ellipse(gfx, row_x + 9.0 * s, ry + (row_h - 5.5 * s) * 0.5, 5.5 * s, 5.5 * s, 0xFF76D6C8);
+
+        draw_text(
+            gfx,
+            fam,
+            &entry.title,
+            11.2 * s,
+            false,
+            0xFFEAF7F5,
+            RectF { x: row_x + 21.0 * s, y: ry, w: row_w - 50.0 * s, h: row_h },
+            ALIGN_NEAR,
+            ALIGN_CENTER,
+            true,
+        );
+
+        let unpin_s = 20.0 * s;
+        let unpin_rect = RectF {
+            x: row_x + row_w - unpin_s - 4.5 * s,
+            y: ry + (row_h - unpin_s) * 0.5,
+            w: unpin_s,
+            h: unpin_s,
+        };
+        let unpin_idx = regions.len();
+        let unpin_hov = hovered_idx == Some(unpin_idx);
+        fill_rounded_rect(
+            gfx,
+            unpin_rect.x,
+            unpin_rect.y,
+            unpin_rect.w,
+            unpin_rect.h,
+            unpin_s * 0.5,
+            if unpin_hov { 0xFF4C2528 } else { 0xFF213C39 },
+        );
+        draw_text(
+            gfx,
+            fam,
+            "✕",
+            9.2 * s,
+            true,
+            if unpin_hov { 0xFFF6C2BF } else { 0xFF9AC6BF },
+            unpin_rect,
+            ALIGN_CENTER,
+            ALIGN_CENTER,
+            true,
+        );
+        regions.push(HitRegion {
+            rect: unpin_rect,
+            action: HitAction::UnpinTopMost(entry.hwnd),
+            cursor: CursorKind::Hand,
+        });
+
+        ry += 31.0 * s;
+    }
+
+    if has_overflow {
+        let more = total - MAX_VISIBLE_TOPMOST;
+        draw_text(
+            gfx,
+            fam,
+            &format!("+{more} more in right-click tray menu"),
+            9.4 * s,
+            false,
+            0xFF79A8A1,
+            RectF { x: ix + 10.0 * s, y: ry - 1.0 * s, w: iw - 20.0 * s, h: 14.0 * s },
+            ALIGN_CENTER,
+            ALIGN_CENTER,
+            true,
+        );
+    }
+
+    cy + card_h + 10.0 * s
 }
 
 fn draw_awake_card(
@@ -900,10 +1053,14 @@ fn draw_center_card(
     iw: f32,
     s: f32,
     cfg: crate::config::AppConfig,
+    active_hwnd: HWND,
+    active_title: &str,
     hovered_idx: Option<usize>,
     regions: &mut Vec<HitRegion>,
 ) -> f32 {
     let cc_h = 80.0 * s;
+    let has_target = active_hwnd != 0 && !active_title.is_empty();
+
     fill_rounded_rect(gfx, ix, cy, iw, cc_h, 15.0 * s, 0xFF1A2125);
     stroke_rounded_rect(gfx, ix, cy, iw, cc_h, 15.0 * s, 0xFF28353B, 1.0 * s);
 
@@ -912,7 +1069,7 @@ fn draw_center_card(
     draw_text(
         gfx,
         fam,
-        "Center Open Windows",
+        "Center Active Window",
         11.8 * s,
         true,
         0xFFE6E9ED,
@@ -921,13 +1078,19 @@ fn draw_center_card(
         ALIGN_CENTER,
         true,
     );
+
+    let sub_txt = if has_target {
+        format!("Target: {active_title} · restores max")
+    } else {
+        "Focus any app window to center & resize".to_string()
+    };
     draw_text(
         gfx,
         fam,
-        "Tidy scattered apps · skips max/min",
+        &sub_txt,
         9.8 * s,
         false,
-        0xFF83909A,
+        if has_target { 0xFF93B3AE } else { 0xFF7D8892 },
         RectF { x: ix + 49.0 * s, y: cy + 25.0 * s, w: 200.0 * s, h: 14.0 * s },
         ALIGN_NEAR,
         ALIGN_CENTER,
@@ -938,11 +1101,19 @@ fn draw_center_card(
     let cbtn_h = 27.0 * s;
     let cbtn_rect = RectF { x: ix + iw - 12.0 * s - cbtn_w, y: cy + 11.0 * s, w: cbtn_w, h: cbtn_h };
     let cbtn_idx = regions.len();
-    let cbtn_hov = hovered_idx == Some(cbtn_idx);
-    fill_rounded_rect(gfx, cbtn_rect.x, cbtn_rect.y, cbtn_rect.w, cbtn_rect.h, cbtn_h * 0.5, if cbtn_hov { 0xFF8BE2D5 } else { 0xFF76D6C8 });
-    draw_text(gfx, fam, "Center", 11.0 * s, true, 0xFF0E2522, cbtn_rect, ALIGN_CENTER, ALIGN_CENTER, true);
-    regions.push(HitRegion { rect: cbtn_rect, action: HitAction::CenterWindows, cursor: CursorKind::Hand });
+    let cbtn_hov = has_target && hovered_idx == Some(cbtn_idx);
+    let (cbg, cfg_col) = if has_target {
+        (if cbtn_hov { 0xFF8BE2D5 } else { 0xFF76D6C8 }, 0xFF0E2522)
+    } else {
+        (0xFF252B31, 0xFF636D78)
+    };
+    fill_rounded_rect(gfx, cbtn_rect.x, cbtn_rect.y, cbtn_rect.w, cbtn_rect.h, cbtn_h * 0.5, cbg);
+    draw_text(gfx, fam, "Center", 11.0 * s, true, cfg_col, cbtn_rect, ALIGN_CENTER, ALIGN_CENTER, true);
+    if has_target {
+        regions.push(HitRegion { rect: cbtn_rect, action: HitAction::CenterWindows, cursor: CursorKind::Hand });
+    }
 
+    // Clean full-width size preset bar (60% / 70% / 75% / 85% / 90%)
     let opt_y = cy + 48.0 * s;
     let opt_h = 21.0 * s;
     draw_text(
@@ -958,13 +1129,13 @@ fn draw_center_card(
         true,
     );
 
-    let mut chips: Vec<u32> = vec![70, 75, 85];
-    if !chips.contains(&cfg.ratio_percent) {
-        chips.push(cfg.ratio_percent);
-    }
+    let presets: &[u32] = &[60, 70, 75, 85, 90];
+    let avail_w = iw - 54.0 * s;
+    let chip_gap = 6.0 * s;
+    let chip_w = (avail_w - chip_gap * ((presets.len() - 1) as f32)) / (presets.len() as f32);
     let mut chip_x = ix + 42.0 * s;
-    let chip_w = 38.0 * s;
-    for pct in chips {
+
+    for &pct in presets {
         let cr = RectF { x: chip_x, y: opt_y, w: chip_w, h: opt_h };
         let c_idx = regions.len();
         let c_hov = hovered_idx == Some(c_idx);
@@ -976,38 +1147,8 @@ fn draw_center_card(
         stroke_rounded_rect(gfx, cr.x, cr.y, cr.w, cr.h, opt_h * 0.5, br, 1.0 * s);
         draw_text(gfx, fam, &format!("{pct}%"), 9.8 * s, active, fg, cr, ALIGN_CENTER, ALIGN_CENTER, true);
         regions.push(HitRegion { rect: cr, action: HitAction::SetCenterRatio(pct), cursor: CursorKind::Hand });
-        chip_x += chip_w + 5.0 * s;
+        chip_x += chip_w + chip_gap;
     }
-
-    let cas_w = 78.0 * s;
-    let cas_rect = RectF { x: ix + iw - 12.0 * s - cas_w, y: opt_y, w: cas_w, h: opt_h };
-    let cas_idx = regions.len();
-    let cas_hov = hovered_idx == Some(cas_idx);
-    let cas_bg = if cfg.cascade { 0xFF1B3A36 } else if cas_hov { 0xFF283037 } else { 0xFF21272D };
-    let cas_br = if cfg.cascade { 0xFF4E9C92 } else if cas_hov { 0xFF44515C } else { 0xFF2F3740 };
-    fill_rounded_rect(gfx, cas_rect.x, cas_rect.y, cas_rect.w, cas_rect.h, opt_h * 0.5, cas_bg);
-    stroke_rounded_rect(gfx, cas_rect.x, cas_rect.y, cas_rect.w, cas_rect.h, opt_h * 0.5, cas_br, 1.0 * s);
-    fill_ellipse(
-        gfx,
-        cas_rect.x + 8.5 * s,
-        cas_rect.y + (opt_h - 6.0 * s) * 0.5,
-        6.0 * s,
-        6.0 * s,
-        if cfg.cascade { 0xFF76D6C8 } else { 0xFF56606A },
-    );
-    draw_text(
-        gfx,
-        fam,
-        "Cascade",
-        9.8 * s,
-        cfg.cascade,
-        if cfg.cascade { 0xFFB8F2E8 } else { 0xFF96A1AC },
-        RectF { x: cas_rect.x + 18.0 * s, y: cas_rect.y, w: cas_w - 21.0 * s, h: opt_h },
-        ALIGN_NEAR,
-        ALIGN_CENTER,
-        true,
-    );
-    regions.push(HitRegion { rect: cas_rect, action: HitAction::ToggleCenterCascade, cursor: CursorKind::Hand });
 
     cy + cc_h + 10.0 * s
 }

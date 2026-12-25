@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::sync::atomic::{AtomicIsize, AtomicU32};
 use std::time::Instant;
 
@@ -17,6 +16,8 @@ pub(crate) const MAX_INPUT_LEN: usize = 6;
 pub(crate) static PANEL_HWND_GLOBAL: AtomicIsize = AtomicIsize::new(0);
 pub(crate) static HOOK_HANDLE_GLOBAL: AtomicIsize = AtomicIsize::new(0);
 pub(crate) static TASKBAR_CREATED_MSG: AtomicU32 = AtomicU32::new(0);
+pub(crate) static LAST_ACTIVE_HWND: AtomicIsize = AtomicIsize::new(0);
+pub(crate) static WIN_EVENT_HOOK_GLOBAL: AtomicIsize = AtomicIsize::new(0);
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub(crate) enum AwakeMode {
@@ -133,10 +134,17 @@ pub(crate) struct WindowEntry {
     pub(crate) is_topmost: bool,
 }
 
+#[derive(Clone)]
+pub(crate) struct TopMostEntry {
+    pub(crate) hwnd: HWND,
+    pub(crate) title: String,
+}
+
 #[derive(Clone, PartialEq)]
 pub(crate) enum HitAction {
     DragHeader,
     Hide,
+    UnpinTopMost(HWND),
     UnpinAllTopMost,
     FocusWindow(HWND),
     ToggleTopMost(HWND),
@@ -149,7 +157,6 @@ pub(crate) enum HitAction {
     ToggleAwakeDisplay,
     CenterWindows,
     SetCenterRatio(u32),
-    ToggleCenterCascade,
     ToggleStartup,
     ClearAll,
     Exit,
@@ -181,7 +188,9 @@ pub(crate) struct AppState {
     pub(crate) config: AppConfig,
     pub(crate) awake: AwakeState,
     pub(crate) windows: Vec<WindowEntry>,
-    pub(crate) topmost_windows: HashSet<HWND>,
+    pub(crate) topmost_windows: Vec<TopMostEntry>,
+    pub(crate) active_target_hwnd: HWND,
+    pub(crate) active_target_title: String,
     pub(crate) hit_regions: Vec<HitRegion>,
     pub(crate) hovered_idx: Option<usize>,
     pub(crate) mouse_tracked: bool,
@@ -203,7 +212,9 @@ impl AppState {
             config: AppConfig::load(),
             awake: AwakeState::new(),
             windows: Vec::new(),
-            topmost_windows: HashSet::new(),
+            topmost_windows: Vec::new(),
+            active_target_hwnd: 0,
+            active_target_title: String::new(),
             hit_regions: Vec::new(),
             hovered_idx: None,
             mouse_tracked: false,

@@ -16,6 +16,7 @@ use std::ptr::{null, null_mut};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use center_mgr::CenterOutcome;
 use config::AppConfig;
 use state::*;
 use tray::TrayMenuSelection;
@@ -31,15 +32,40 @@ fn get_active_window() -> HWND {
 }
 
 fn refresh_windows_state() {
+    let (panel_hwnd, osd_hwnd) = APP.with(|a| {
+        let s = a.borrow();
+        (s.panel_hwnd, s.osd.hwnd)
+    });
+
+    let preferred = LAST_ACTIVE_HWND.load(Ordering::Relaxed);
+    let resolved = center_mgr::resolve_active_window(preferred, panel_hwnd, osd_hwnd);
+
     APP.with(|a| {
         let mut s = a.borrow_mut();
+
         s.windows.retain(|w| unsafe { IsWindow(w.hwnd) != 0 });
         for w in &mut s.windows {
             w.title = get_clean_short_title(w.hwnd);
             w.is_topmost = is_window_topmost(w.hwnd);
         }
+
         s.topmost_windows
-            .retain(|&h| unsafe { IsWindow(h) != 0 } && is_window_topmost(h));
+            .retain(|e| unsafe { IsWindow(e.hwnd) != 0 } && is_window_topmost(e.hwnd));
+        for e in &mut s.topmost_windows {
+            e.title = get_clean_short_title(e.hwnd);
+        }
+
+        match resolved {
+            Some((hwnd, title)) => {
+                s.active_target_hwnd = hwnd;
+                s.active_target_title = title;
+                LAST_ACTIVE_HWND.store(hwnd, Ordering::SeqCst);
+            }
+            None => {
+                s.active_target_hwnd = 0;
+                s.active_target_title.clear();
+            }
+        }
     });
 }
 
@@ -476,13 +502,14 @@ fn on_awake_tick() {
     }
 }
 
-// --- Window Switcher, Always-on-Top & Centering Actions ---
+// --- Window Switcher, Always-on-Top & Active Window Centering ---
 
 fn action_toggle_pin_active() {
     let active = get_active_window();
     if active == 0 {
         return;
     }
+    LAST_ACTIVE_HWND.store(active, Ordering::SeqCst);
     let title = get_clean_short_title(active);
     let top = is_window_topmost(active);
 
@@ -526,6 +553,7 @@ fn action_cycle_windows() {
 
     if let Some((num, total, hwnd, title)) = next {
         force_activate_window(hwnd);
+        LAST_ACTIVE_HWND.store(hwnd, Ordering::SeqCst);
         osd::show_osd(&format!("{num}/{total}"), &title, 0xFF1B3A36, 0xFFB8F2E8, hwnd);
     } else {
         osd::show_osd("Empty", "No pinned windows", 0xFF262B32, 0xFFC8CFD8, unsafe { GetForegroundWindow() });
@@ -539,7 +567,7 @@ fn action_reset_list(badge: &str) {
         s.windows.clear();
         s.hovered_idx = None;
     });
-    osd::show_osd(badge, "Pinned list cleared", 0xFF262B32, 0xFFC8CFD8, unsafe { GetForegroundWindow() });
+    osd::show_osd(badge, "Switch list cleared", 0xFF262B32, 0xFFC8CFD8, unsafe { GetForegroundWindow() });
     rerender_panel_if_visible();
 }
 
@@ -568,9 +596,13 @@ fn action_toggle_topmost(hwnd: HWND) {
     APP.with(|a| {
         let mut s = a.borrow_mut();
         if actual_top {
-            s.topmost_windows.insert(hwnd);
+            if let Some(existing) = s.topmost_windows.iter_mut().find(|e| e.hwnd == hwnd) {
+                existing.title = title.clone();
+            } else {
+                s.topmost_windows.push(TopMostEntry { hwnd, title: title.clone() });
+            }
         } else {
-            s.topmost_windows.remove(&hwnd);
+            s.topmost_windows.retain(|e| e.hwnd != hwnd);
         }
         for w in &mut s.windows {
             if w.hwnd == hwnd {
@@ -588,8 +620,44 @@ fn action_toggle_topmost(hwnd: HWND) {
     rerender_panel_if_visible();
 }
 
+fn action_unpin_single_topmost(hwnd: HWND) {
+    let fallback_title = APP.with(|a| {
+        a.borrow()
+            .topmost_windows
+            .iter()
+            .find(|e| e.hwnd == hwnd)
+            .map(|e| e.title.clone())
+            .unwrap_or_else(|| "Window".to_string())
+    });
+
+    let alive = hwnd != 0 && unsafe { IsWindow(hwnd) != 0 };
+    let title = if alive { get_clean_short_title(hwnd) } else { fallback_title };
+
+    if alive && is_window_topmost(hwnd) {
+        unsafe { SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_TOPMOST_FLAGS); }
+        if is_window_topmost(hwnd) {
+            osd::show_osd("Blocked", &format!("{title} (Admin)"), 0xFF3F2426, 0xFFF2B8B5, hwnd);
+            return;
+        }
+    }
+
+    APP.with(|a| {
+        let mut s = a.borrow_mut();
+        s.topmost_windows.retain(|e| e.hwnd != hwnd);
+        for w in &mut s.windows {
+            if w.hwnd == hwnd {
+                w.is_topmost = false;
+            }
+        }
+        s.hovered_idx = None;
+    });
+
+    osd::show_osd("Normal", &title, 0xFF262B32, 0xFFC8CFD8, if alive { hwnd } else { 0 });
+    rerender_panel_if_visible();
+}
+
 fn action_unpin_all_topmost(notify: bool) {
-    let handles: Vec<HWND> = APP.with(|a| a.borrow().topmost_windows.iter().copied().collect());
+    let handles: Vec<HWND> = APP.with(|a| a.borrow().topmost_windows.iter().map(|e| e.hwnd).collect());
     let mut count = 0usize;
     for hwnd in handles {
         if unsafe { IsWindow(hwnd) != 0 } && is_window_topmost(hwnd) {
@@ -601,7 +669,8 @@ fn action_unpin_all_topmost(notify: bool) {
     }
     APP.with(|a| {
         let mut s = a.borrow_mut();
-        s.topmost_windows.clear();
+        s.topmost_windows
+            .retain(|e| unsafe { IsWindow(e.hwnd) != 0 } && is_window_topmost(e.hwnd));
         for w in &mut s.windows {
             w.is_topmost = is_window_topmost(w.hwnd);
         }
@@ -626,18 +695,36 @@ fn action_remove_window(hwnd: HWND) {
     rerender_panel_if_visible();
 }
 
-fn action_center_open_windows(hide_panel_first: bool) {
+fn action_center_active_window(hide_panel_first: bool) {
+    let (preferred, ratio, panel_hwnd, osd_hwnd) = APP.with(|a| {
+        let s = a.borrow();
+        let pref = if s.active_target_hwnd != 0 {
+            s.active_target_hwnd
+        } else {
+            LAST_ACTIVE_HWND.load(Ordering::Relaxed)
+        };
+        (pref, s.config.ratio_percent, s.panel_hwnd, s.osd.hwnd)
+    });
+
     if hide_panel_first {
         hide_panel();
     }
-    let cfg = APP.with(|a| a.borrow().config);
-    let report = center_mgr::center_all_windows(cfg.ratio_percent, cfg.cascade);
-    if report.moved > 0 {
-        let noun = if report.moved == 1 { "window" } else { "windows" };
-        let extra = if cfg.cascade { " · cascade" } else { "" };
-        osd::show_osd("Centered", &format!("{} {noun} ({}%{extra})", report.moved, cfg.ratio_percent), 0xFF1B3A36, 0xFF76D6C8, 0);
-    } else {
-        osd::show_osd("All Tidy", "No normal windows to center", 0xFF262B32, 0xFFC8CFD8, 0);
+
+    match center_mgr::center_active_window(preferred, ratio, panel_hwnd, osd_hwnd) {
+        CenterOutcome::Centered { hwnd, title, resized } => {
+            let msg = if resized {
+                format!("{title} ({ratio}%)")
+            } else {
+                format!("{title} (fixed size)")
+            };
+            osd::show_osd("Centered", &msg, 0xFF1B3A36, 0xFF76D6C8, hwnd);
+        }
+        CenterOutcome::BlockedAdmin { title } => {
+            osd::show_osd("Blocked", &format!("{title} (Admin)"), 0xFF3F2426, 0xFFF2B8B5, 0);
+        }
+        CenterOutcome::NoActiveWindow => {
+            osd::show_osd("Center", "No active window found", 0xFF262B32, 0xFFC8CFD8, 0);
+        }
     }
 }
 
@@ -651,20 +738,6 @@ fn action_set_center_ratio(pct: u32, notify_osd: bool) {
     rerender_panel_if_visible();
     if notify_osd {
         osd::show_osd("Center Size", &format!("Set to {pct}%"), 0xFF1B3A36, 0xFFB8F2E8, 0);
-    }
-}
-
-fn action_toggle_center_cascade(notify_osd: bool) {
-    let enabled = APP.with(|a| {
-        let mut s = a.borrow_mut();
-        s.config.cascade = !s.config.cascade;
-        let _ = s.config.save();
-        s.config.cascade
-    });
-    rerender_panel_if_visible();
-    if notify_osd {
-        let msg = if enabled { "Cascade enabled" } else { "Cascade disabled" };
-        osd::show_osd("Center Mode", msg, 0xFF1B3A36, 0xFFB8F2E8, 0);
     }
 }
 
@@ -688,6 +761,7 @@ fn shutdown_cleanly() {
     }
 
     action_unpin_all_topmost(false);
+    hook::uninstall_foreground_tracker();
 
     let hhook = HOOK_HANDLE_GLOBAL.swap(0, Ordering::SeqCst);
     if hhook != 0 {
@@ -760,9 +834,9 @@ unsafe extern "system" fn panel_wnd_proc(hwnd: HWND, msg: u32, wparam: usize, lp
                     }
                     TrayMenuSelection::StopAwake => action_stop_awake(false, true),
                     TrayMenuSelection::ToggleAwakeDisplay => action_toggle_awake_display(true),
-                    TrayMenuSelection::CenterNow(vis) => action_center_open_windows(vis),
+                    TrayMenuSelection::CenterActive(vis) => action_center_active_window(vis),
                     TrayMenuSelection::SetCenterRatio(pct) => action_set_center_ratio(pct, true),
-                    TrayMenuSelection::ToggleCascade => action_toggle_center_cascade(true),
+                    TrayMenuSelection::UnpinSingleTopMost(target) => action_unpin_single_topmost(target),
                     TrayMenuSelection::UnpinAllTopMost => action_unpin_all_topmost(true),
                     TrayMenuSelection::ClearList => action_reset_list("Clear"),
                     TrayMenuSelection::ToggleStartup(was_on) => {
@@ -779,7 +853,14 @@ unsafe extern "system" fn panel_wnd_proc(hwnd: HWND, msg: u32, wparam: usize, lp
         WM_APP_TOGGLE_PIN => { action_toggle_pin_active(); 0 }
         WM_APP_CYCLE => { action_cycle_windows(); 0 }
         WM_APP_RESET => { action_reset_list("Reset"); 0 }
-        WM_APP_TOGGLE_TOPMOST => { action_toggle_topmost(get_active_window()); 0 }
+        WM_APP_TOGGLE_TOPMOST => {
+            let active = get_active_window();
+            if active != 0 {
+                LAST_ACTIVE_HWND.store(active, Ordering::SeqCst);
+            }
+            action_toggle_topmost(active);
+            0
+        }
         WM_TIMER => {
             if wparam == TIMER_AWAKE_TICK {
                 on_awake_tick();
@@ -929,11 +1010,13 @@ unsafe extern "system" fn panel_wnd_proc(hwnd: HWND, msg: u32, wparam: usize, lp
                         SetCapture(hwnd);
                     }
                     HitAction::Hide => hide_panel(),
+                    HitAction::UnpinTopMost(target) => action_unpin_single_topmost(target),
                     HitAction::UnpinAllTopMost => action_unpin_all_topmost(true),
                     HitAction::FocusWindow(target) => {
                         if IsWindow(target) != 0 {
                             hide_panel();
                             force_activate_window(target);
+                            LAST_ACTIVE_HWND.store(target, Ordering::SeqCst);
                         } else {
                             action_remove_window(target);
                         }
@@ -955,9 +1038,8 @@ unsafe extern "system" fn panel_wnd_proc(hwnd: HWND, msg: u32, wparam: usize, lp
                     HitAction::CancelAwakeInput => cancel_awake_input(),
                     HitAction::StopAwake => action_stop_awake(false, true),
                     HitAction::ToggleAwakeDisplay => action_toggle_awake_display(true),
-                    HitAction::CenterWindows => action_center_open_windows(true),
+                    HitAction::CenterWindows => action_center_active_window(true),
                     HitAction::SetCenterRatio(pct) => action_set_center_ratio(pct, false),
-                    HitAction::ToggleCenterCascade => action_toggle_center_cascade(false),
                     HitAction::ToggleStartup => {
                         set_startup_enabled(!is_startup_enabled());
                         render_panel(false);
@@ -991,7 +1073,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a.eq_ignore_ascii_case("--center-once")) {
         let cfg = AppConfig::load();
-        center_mgr::center_all_windows(cfg.ratio_percent, cfg.cascade);
+        let _ = center_mgr::center_active_window(0, cfg.ratio_percent, 0, 0);
         return;
     }
 
@@ -1094,6 +1176,7 @@ fn main() {
         });
 
         tray::add_tray_icon(panel_hwnd, tray_icon, &init_tip);
+        hook::install_foreground_tracker();
 
         let hhook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook::keyboard_hook_proc), hinst, 0);
         HOOK_HANDLE_GLOBAL.store(hhook, Ordering::SeqCst);

@@ -1,6 +1,7 @@
 use std::sync::atomic::Ordering;
 
-use crate::state::{APP, HOOK_HANDLE_GLOBAL, PANEL_HWND_GLOBAL};
+use crate::center_mgr;
+use crate::state::{APP, HOOK_HANDLE_GLOBAL, LAST_ACTIVE_HWND, PANEL_HWND_GLOBAL, WIN_EVENT_HOOK_GLOBAL};
 use crate::win32::*;
 
 fn is_win_key(vk: i32) -> bool { vk == VK_LWIN || vk == VK_RWIN }
@@ -9,6 +10,56 @@ fn is_alt_key(vk: i32) -> bool { vk == VK_LMENU || vk == VK_RMENU || vk == VK_ME
 fn is_shift_key(vk: i32) -> bool { vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_SHIFT }
 fn is_tilde_key(vk: i32, sc: u32, flags: u32) -> bool {
     (sc == SC_TILDE && (flags & LLKHF_EXTENDED) == 0) || (sc == 0 && vk == VK_OEM_3)
+}
+
+pub(crate) fn install_foreground_tracker() {
+    let panel_hwnd = PANEL_HWND_GLOBAL.load(Ordering::Relaxed);
+    if let Some((seed_hwnd, _)) = center_mgr::resolve_active_window(0, panel_hwnd, 0) {
+        LAST_ACTIVE_HWND.store(seed_hwnd, Ordering::SeqCst);
+    }
+
+    unsafe {
+        let h = SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            0,
+            Some(foreground_event_proc),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        );
+        WIN_EVENT_HOOK_GLOBAL.store(h, Ordering::SeqCst);
+    }
+}
+
+pub(crate) fn uninstall_foreground_tracker() {
+    let h = WIN_EVENT_HOOK_GLOBAL.swap(0, Ordering::SeqCst);
+    if h != 0 {
+        unsafe { UnhookWinEvent(h); }
+    }
+}
+
+unsafe extern "system" fn foreground_event_proc(
+    _hook: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    _id_object: i32,
+    _id_child: i32,
+    _event_thread: u32,
+    _event_time: u32,
+) {
+    if event != EVENT_SYSTEM_FOREGROUND || hwnd == 0 {
+        return;
+    }
+
+    let root = {
+        let r = GetAncestor(hwnd, GA_ROOT);
+        if r != 0 { r } else { hwnd }
+    };
+    let panel_hwnd = PANEL_HWND_GLOBAL.load(Ordering::Relaxed);
+    if is_valid_user_window(root, panel_hwnd, 0) && IsIconic(root) == 0 {
+        LAST_ACTIVE_HWND.store(root, Ordering::SeqCst);
+    }
 }
 
 pub(crate) unsafe extern "system" fn keyboard_hook_proc(n_code: i32, wparam: usize, lparam: isize) -> isize {
