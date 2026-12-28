@@ -17,7 +17,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use center_mgr::CenterOutcome;
-use config::AppConfig;
+use config::{AppConfig, SessionRecord};
 use state::*;
 use tray::TrayMenuSelection;
 use ui_panel::{hit_test, render_panel, rerender_panel_if_visible};
@@ -31,6 +31,56 @@ fn get_active_window() -> HWND {
     get_valid_active_window(panel_hwnd, osd_hwnd)
 }
 
+fn persist_topmost_session() {
+    let records: Vec<SessionRecord> = APP.with(|a| {
+        a.borrow()
+            .topmost_windows
+            .iter()
+            .map(|e| SessionRecord { hwnd: e.hwnd, pid: e.pid })
+            .collect()
+    });
+    if records.is_empty() {
+        config::clear_pinned_session();
+    } else {
+        config::save_pinned_session(&records);
+    }
+}
+
+/// Recovers TopHop-pinned windows left behind after an unexpected crash or Force-Kill,
+/// validating HWND liveness, matching PID (prevents HWND reuse bugs), and live WS_EX_TOPMOST.
+fn recover_topmost_session() {
+    let saved = config::load_pinned_session();
+    if saved.is_empty() {
+        return;
+    }
+
+    let mut recovered: Vec<TopMostEntry> = Vec::new();
+    for rec in saved {
+        if rec.hwnd == 0 || rec.pid == 0 {
+            continue;
+        }
+        if unsafe { IsWindow(rec.hwnd) == 0 } {
+            continue;
+        }
+        let actual_pid = get_window_pid(rec.hwnd);
+        if actual_pid != rec.pid || !is_window_topmost(rec.hwnd) {
+            continue;
+        }
+        if !recovered.iter().any(|e| e.hwnd == rec.hwnd) {
+            recovered.push(TopMostEntry {
+                hwnd: rec.hwnd,
+                pid: actual_pid,
+                title: get_clean_short_title(rec.hwnd),
+            });
+        }
+    }
+
+    APP.with(|a| {
+        a.borrow_mut().topmost_windows = recovered;
+    });
+    persist_topmost_session();
+}
+
 fn refresh_windows_state() {
     let (panel_hwnd, osd_hwnd) = APP.with(|a| {
         let s = a.borrow();
@@ -40,7 +90,7 @@ fn refresh_windows_state() {
     let preferred = LAST_ACTIVE_HWND.load(Ordering::Relaxed);
     let resolved = center_mgr::resolve_active_window(preferred, panel_hwnd, osd_hwnd);
 
-    APP.with(|a| {
+    let topmost_pruned = APP.with(|a| {
         let mut s = a.borrow_mut();
 
         s.windows.retain(|w| unsafe { IsWindow(w.hwnd) != 0 });
@@ -49,11 +99,15 @@ fn refresh_windows_state() {
             w.is_topmost = is_window_topmost(w.hwnd);
         }
 
-        s.topmost_windows
-            .retain(|e| unsafe { IsWindow(e.hwnd) != 0 } && is_window_topmost(e.hwnd));
+        let before = s.topmost_windows.len();
+        s.topmost_windows.retain(|e| {
+            let alive = unsafe { IsWindow(e.hwnd) != 0 };
+            alive && get_window_pid(e.hwnd) == e.pid && is_window_topmost(e.hwnd)
+        });
         for e in &mut s.topmost_windows {
             e.title = get_clean_short_title(e.hwnd);
         }
+        let pruned = s.topmost_windows.len() != before;
 
         match resolved {
             Some((hwnd, title)) => {
@@ -66,7 +120,12 @@ fn refresh_windows_state() {
                 s.active_target_title.clear();
             }
         }
+        pruned
     });
+
+    if topmost_pruned {
+        persist_topmost_session();
+    }
 }
 
 // --- Panel Visibility ---
@@ -576,6 +635,7 @@ fn action_toggle_topmost(hwnd: HWND) {
         return;
     }
     let title = get_clean_short_title(hwnd);
+    let pid = get_window_pid(hwnd);
     let target_top = !is_window_topmost(hwnd);
 
     unsafe {
@@ -597,9 +657,10 @@ fn action_toggle_topmost(hwnd: HWND) {
         let mut s = a.borrow_mut();
         if actual_top {
             if let Some(existing) = s.topmost_windows.iter_mut().find(|e| e.hwnd == hwnd) {
+                existing.pid = pid;
                 existing.title = title.clone();
             } else {
-                s.topmost_windows.push(TopMostEntry { hwnd, title: title.clone() });
+                s.topmost_windows.push(TopMostEntry { hwnd, pid, title: title.clone() });
             }
         } else {
             s.topmost_windows.retain(|e| e.hwnd != hwnd);
@@ -611,6 +672,8 @@ fn action_toggle_topmost(hwnd: HWND) {
         }
         s.hovered_idx = None;
     });
+
+    persist_topmost_session();
 
     if actual_top {
         osd::show_osd("On Top", &title, 0xFF1B3A36, 0xFF76D6C8, hwnd);
@@ -652,15 +715,23 @@ fn action_unpin_single_topmost(hwnd: HWND) {
         s.hovered_idx = None;
     });
 
+    persist_topmost_session();
+
     osd::show_osd("Normal", &title, 0xFF262B32, 0xFFC8CFD8, if alive { hwnd } else { 0 });
     rerender_panel_if_visible();
 }
 
 fn action_unpin_all_topmost(notify: bool) {
-    let handles: Vec<HWND> = APP.with(|a| a.borrow().topmost_windows.iter().map(|e| e.hwnd).collect());
+    let entries: Vec<(HWND, u32)> = APP.with(|a| {
+        a.borrow()
+            .topmost_windows
+            .iter()
+            .map(|e| (e.hwnd, e.pid))
+            .collect()
+    });
     let mut count = 0usize;
-    for hwnd in handles {
-        if unsafe { IsWindow(hwnd) != 0 } && is_window_topmost(hwnd) {
+    for (hwnd, pid) in entries {
+        if unsafe { IsWindow(hwnd) != 0 } && get_window_pid(hwnd) == pid && is_window_topmost(hwnd) {
             unsafe { SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_TOPMOST_FLAGS); }
             if !is_window_topmost(hwnd) {
                 count += 1;
@@ -669,13 +740,18 @@ fn action_unpin_all_topmost(notify: bool) {
     }
     APP.with(|a| {
         let mut s = a.borrow_mut();
-        s.topmost_windows
-            .retain(|e| unsafe { IsWindow(e.hwnd) != 0 } && is_window_topmost(e.hwnd));
+        s.topmost_windows.retain(|e| {
+            let alive = unsafe { IsWindow(e.hwnd) != 0 };
+            alive && get_window_pid(e.hwnd) == e.pid && is_window_topmost(e.hwnd)
+        });
         for w in &mut s.windows {
             w.is_topmost = is_window_topmost(w.hwnd);
         }
         s.hovered_idx = None;
     });
+
+    persist_topmost_session();
+
     if notify {
         let msg = if count > 0 { format!("{count} window(s) restored") } else { "No floating windows".to_string() };
         osd::show_osd("Unpinned", &msg, 0xFF262B32, 0xFFC8CFD8, unsafe { GetForegroundWindow() });
@@ -901,6 +977,14 @@ unsafe extern "system" fn panel_wnd_proc(hwnd: HWND, msg: u32, wparam: usize, lp
             }
             0
         }
+        WM_SYSKEYDOWN => {
+            // Alt+F4 on the flyout dismisses the panel rather than killing the tray app
+            if wparam == VK_F4 {
+                hide_panel();
+                return 0;
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
         WM_CHAR => {
             if wparam >= 0x20 {
                 if let Some(ch) = char::from_u32(wparam as u32) {
@@ -909,7 +993,11 @@ unsafe extern "system" fn panel_wnd_proc(hwnd: HWND, msg: u32, wparam: usize, lp
             }
             0
         }
-        WM_CLOSE => { hide_panel(); 0 }
+        WM_CLOSE => {
+            // External close requests (Inno Setup updater / taskkill) perform full clean teardown
+            shutdown_cleanly();
+            0
+        }
         WM_ENDSESSION => {
             if wparam != 0 {
                 shutdown_cleanly();
@@ -1176,6 +1264,7 @@ fn main() {
         });
 
         tray::add_tray_icon(panel_hwnd, tray_icon, &init_tip);
+        recover_topmost_session();
         hook::install_foreground_tracker();
 
         let hhook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook::keyboard_hook_proc), hinst, 0);

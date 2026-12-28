@@ -7,7 +7,7 @@ use crate::power::PowerEngine;
 use crate::win32::{HICON, HWND, POINT, RectF};
 
 pub(crate) const APP_NAME: &str = "TopHop";
-pub(crate) const APP_VER_BADGE: &str = "v1.0";
+pub(crate) const APP_VER_BADGE: &str = "v1.0.1";
 pub(crate) const MAX_PINNED: usize = 5;
 pub(crate) const MAX_AWAKE_HOURS: f64 = 24.0;
 pub(crate) const MIN_AWAKE_SECS: u64 = 30;
@@ -137,6 +137,7 @@ pub(crate) struct WindowEntry {
 #[derive(Clone)]
 pub(crate) struct TopMostEntry {
     pub(crate) hwnd: HWND,
+    pub(crate) pid: u32,
     pub(crate) title: String,
 }
 

@@ -101,6 +101,7 @@ pub(crate) const VK_RIGHT: usize = 0x27;
 pub(crate) const VK_DELETE: usize = 0x2E;
 pub(crate) const VK_KEY_A: usize = 0x41;
 pub(crate) const VK_KEY_V: usize = 0x56;
+pub(crate) const VK_F4: usize = 0x73;
 pub(crate) const VK_LSHIFT: i32 = 0xA0;
 pub(crate) const VK_RSHIFT: i32 = 0xA1;
 pub(crate) const VK_LCONTROL: i32 = 0xA2;
@@ -953,4 +954,15 @@ pub(crate) fn force_activate_window(target: HWND) {
             AttachThreadInput(app_thread, fore_thread, 0);
         }
     }
+}
+
+pub(crate) fn get_window_pid(hwnd: HWND) -> u32 {
+    if hwnd == 0 {
+        return 0;
+    }
+    let mut pid: u32 = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, &mut pid);
+    }
+    pid
 }

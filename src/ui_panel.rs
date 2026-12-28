@@ -190,7 +190,7 @@ pub(crate) fn render_panel(reposition_to_tray: bool) {
                         true,
                     );
                     let badge_x = tx + title_w + 5.0 * s;
-                    fill_rounded_rect(gfx, badge_x, cy + 2.5 * s, 36.0 * s, 16.0 * s, 8.0 * s, 0xFF22272D);
+                    fill_rounded_rect(gfx, badge_x, cy + 2.5 * s, 44.0 * s, 16.0 * s, 8.0 * s, 0xFF22272D);
                     draw_text(
                         gfx,
                         fam,
@@ -198,7 +198,7 @@ pub(crate) fn render_panel(reposition_to_tray: bool) {
                         9.8 * s,
                         true,
                         0xFF9AA2AC,
-                        RectF { x: badge_x, y: cy + 2.5 * s, w: 36.0 * s, h: 16.0 * s },
+                        RectF { x: badge_x, y: cy + 2.5 * s, w: 44.0 * s, h: 16.0 * s },
                         ALIGN_CENTER,
                         ALIGN_CENTER,
                         true,

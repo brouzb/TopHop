@@ -10,13 +10,13 @@ Ultra-lightweight native Rust utility for Windows 10 & 11 (x64) built to solve e
 
 No .NET, WebView2, or VC++ Redistributable required:
 
-- **[TopHop v1.0.0 Installer (TopHop_Setup.exe)](https://github.com/brouzb/TopHop/releases/tag/v1.0.0)** - Silent tray auto-start, Start Menu search (`TopHop`), and clean Windows Uninstall (~2.1 MB).
-- **[TopHop v1.0.0 Standalone EXE (TopHop.exe)](https://github.com/brouzb/TopHop/releases/tag/v1.0.0)** - Single native binary (~337 KB), zero temp extraction, under 10 MB RAM.
+- **[TopHop v1.0.1 Installer (TopHop_Setup.exe)](https://github.com/brouzb/TopHop/releases/tag/v1.0.1)** - Silent tray auto-start, Start Menu search (`TopHop`), and clean Windows Uninstall (~2.1 MB).
+- **[TopHop v1.0.1 Standalone EXE (TopHop.exe)](https://github.com/brouzb/TopHop/releases/tag/v1.0.1)** - Single native binary (~341 KB), zero temp extraction, under 10 MB RAM.
 
 ## Problems TopHop Solves
 
 - **No more broken window sizes or Aero Snap on switch:** Standard switching APIs like `SwitchToThisWindow` or redundant `ShowWindow` calls often reset snapped or resized windows. TopHop activates windows cleanly via `AttachThreadInput` + `SetForegroundWindow`, restoring minimized windows to their exact previous state (`GetWindowPlacement` + `WPF_RESTORETOMAXIMIZED`) without ever resizing open windows.
-- **Float just ONE window Always on Top & manage pinned windows easily:** Pressing `Win + ~` toggles `WS_EX_TOPMOST` strictly on the active root `HWND` with `SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE` (hardware scan code `0x29` works identically on English and Persian keyboards). Every pinned window appears live in the **ALWAYS ON TOP** panel card and the tray right-click menu with a dedicated **`✕`** button to unpin individually, plus **Unpin all** and automatic cleanup on Exit. Admin/UIPI blocks are verified honestly.
+- **Float just ONE window Always on Top & manage pinned windows easily:** Pressing `Win + ~` toggles `WS_EX_TOPMOST` strictly on the active root `HWND` with `SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE` (hardware scan code `0x29` works identically on English and Persian keyboards). Every pinned window appears live in the **ALWAYS ON TOP** panel card and the tray right-click menu with a dedicated **`✕`** button to unpin individually, plus **Unpin all** and automatic cleanup on Exit, and crash/force-kill session recovery (`session.dat`) on relaunch. Admin/UIPI blocks are verified honestly.
 - **Center & resize ONLY the active window (even if maximized):** Powered by a zero-CPU foreground event tracker (`SetWinEventHook` / `EVENT_SYSTEM_FOREGROUND`), TopHop remembers your active window even after clicking the tray icon and shows its exact name in the panel. Clicking **Center** restores a maximized window cleanly (`SW_RESTORE`) and centers/resizes it (`60%` / `70%` / `75%` / `85%` / `90%`) on its current monitor with DWM shadow-border compensation while leaving all other windows untouched.
 - **Accident-proof Timed Keep-Awake (click-only, decimal hours):** Activated only by clicking and entering a duration in hours (supports decimals like `.5`, `0.5`, `1.1`, `2` plus English and Persian digits with live human-readable preview). Automatically stops when finished so you cannot accidentally leave your PC awake indefinitely. Uses official Win32 kernel power requests (`PowerCreateRequest` + `SetThreadExecutionState`) with zero mouse-jiggling hacks: default mode blocks Sleep & Hibernate while keeping display timeout, screensaver, and auto-lock untouched; an optional session-only **Display** toggle resets automatically on timer end or restart.
 - **Zero bloat, silent by default:** Pure native Rust + Win32/GDI+ (~337 KB binary, ~8.4 MB RAM, static CRT, zero external crates). Starts quietly in the taskbar tray on install and Windows boot without intrusive popups, and is instantly searchable as `TopHop` in the Windows Start Menu.
@@ -52,7 +52,7 @@ No .NET, WebView2, or VC++ Redistributable required:
 | `hook.rs` | Low-level keyboard hook (scan-code layout independence) and zero-CPU `EVENT_SYSTEM_FOREGROUND` tracker |
 | `gfx.rs` | GDI+ drawing primitives, typographic text measurement, and vector icons |
 | `win32.rs` | Direct Win32/DWM/GDI+ FFI bindings, DPI helpers, Startup registry, and window activation |
-| `config.rs` | Lightweight offline INI persistence (`%APPDATA%\TopHop\config.ini`) |
+| `config.rs` | Lightweight offline INI settings (`config.ini`) and crash-recovery session journal (`session.dat`) |
 
 ## Verification & Notes
 

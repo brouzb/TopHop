@@ -2,6 +2,14 @@
 
 All notable changes to **TopHop** are documented in this file.
 
+## [1.0.1] - 2026-12-28
+
+### Added
+- **Crash & Force-Kill Recovery for Always-on-Top (`session.dat`):** TopHop now records pinned `(HWND, PID)` pairs in `%APPDATA%\TopHop\session.dat` while active and clears the file on clean exit or when all windows are unpinned. If TopHop is terminated unexpectedly (e.g., Task Manager End Task), relaunching validates each surviving window's handle, PID, and `WS_EX_TOPMOST` state and restores it to the **ALWAYS ON TOP** panel card and tray menu so no window is ever orphaned.
+- **Unit tests for session journal persistence:** Added tests covering valid parsing, deduplication, malformed-line tolerance, and formatting round-trips in `src/config.rs`.
+
+### Fixed
+- **Graceful external close (`WM_CLOSE` vs. `Alt + F4`):** External `WM_CLOSE` requests (such as Inno Setup upgrades or `taskkill`) now run full teardown (`shutdown_cleanly()`), unpinning all Always-on-Top windows and clearing Keep-Awake power requests cleanly, while `Alt + F4` on the flyout panel safely hides the panel without exiting the tray app.
 ## [1.0.0] - 2026-12-25 (Native Rust Rewrite & First Official Release)
 
 ### Version History Note (Why `v1.0.0` After Legacy `v1.1.0` / Internal `v2.x`)
